@@ -1,0 +1,5680 @@
+//
+//  MatrixH.m
+//  AdityaIntelligenceProMax
+//
+//  Created by Aditya Dudeja on 09/03/25.
+//
+
+#import <Foundation/Foundation.h>
+#import <MetalKit/MetalKit.h>
+#import <Metal/Metal.h>
+#import <TargetConditionals.h>
+#import <AVFoundation/AVFoundation.h>
+#import <Vision/Vision.h>
+#import <ModelIO/ModelIO.h>
+#if !TARGET_OS_IPHONE
+#import <Cocoa/Cocoa.h>
+#endif
+
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>
+#include <stdint.h>
+typedef uint16_t uint16;
+#endif
+#import <CoreText/CoreText.h>
+#include <iostream>
+#include <vector>
+#include <chrono>
+
+
+
+simd::float4x4 Identity() {
+    simd_float4 row0 = {1.0f, 0.0f, 0.0f, 0.0f};
+    simd_float4 row1 = {0.0f, 1.0f, 0.0f, 0.0f};
+    simd_float4 row2 = {0.0f, 0.0f, 1.0f, 0.0f};
+    simd_float4 row3 = {0.0f, 0.0f, 0.0f, 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+simd::float4x4 Translation(simd::float3 dPos) {
+    
+    simd_float4 row0 = {1.0f, 0.0f, 0.0f, 0.0f};
+    simd_float4 row1 = {0.0f, 1.0f, 0.0f, 0.0f};
+    simd_float4 row2 = {0.0f, 0.0f, 1.0f, 0.0f};
+    simd_float4 row3 = {dPos[0], dPos[1], dPos[2], 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+simd::float4x4 RotationZ(float theta) {
+    theta = theta * M_PI / 180;
+    float sin = sinf(theta);
+    float cos = cosf(theta);
+    simd_float4 row0 = {cos, sin, 0.0f, 0.0f};
+    simd_float4 row1 = {-sin, cos, 0.0f, 0.0f};
+    simd_float4 row2 = {0.0f, 0.0f, 1.0f, 0.0f};
+    simd_float4 row3 = {0.0f, 0.0f, 0.0f, 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+simd::float4x4 RotationY(float theta) {
+    theta = theta * M_PI / 180;
+    float sin = sinf(theta);
+    float cos = cosf(theta);
+    simd_float4 row0 = {cos, 0.0f, sin, 0.0f};
+    simd_float4 row1 = {0.0f, 1.0f, 0.0f, 0.0f};
+    simd_float4 row2 = {-sin, 0.0f, cos, 0.0f};
+    simd_float4 row3 = {0.0f, 0.0f, 0.0f, 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+simd::float4x4 RotationX(float theta) {
+    theta = theta * M_PI / 180;
+    float sin = sinf(theta);
+    float cos = cosf(theta);
+    simd_float4 row0 = {1.0f, 0.0f, 0.0f, 0.0f};
+    simd_float4 row1 = {0.0f, cos, -sin, 0.0f};
+    simd_float4 row2 = {0.0f, sin, cos, 0.0f};
+    simd_float4 row3 = {0.0f, 0.0f, 0.0f, 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+simd::float4x4 Scale(simd::float3 scale) {
+    simd_float4 row0 = {scale.x, 0.0f, 0.0f, 0.0f};
+    simd_float4 row1 = {0.0f, scale.y, 0.0f, 0.0f};
+    simd_float4 row2 = {0.0f, 0.0f, scale.z, 0.0f};
+    simd_float4 row3 = {0.0f, 0.0f, 0.0f, 1.0f};
+    return simd_matrix(row0, row1, row2, row3);
+}
+
+std::ostream& operator<<(std::ostream& os, const simd::float4& matrix) {
+    std::cout << "{ " << matrix.x << ", " << matrix.y << ", " << matrix.z << ", " << matrix.w <<" }";
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, const simd::float4x4& matrix) {
+    std::cout << "{ " << matrix.columns[0] << ", " << matrix.columns[1] << ", " << matrix.columns[2] << ", " << matrix.columns[3] <<" }";
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, const simd::float3& matrix) {
+    std::cout << "{ " << matrix.x << ", " << matrix.y << ", " << matrix.z << " }";
+    return os;
+}
+std::ostream& operator<<(std::ostream& os, const simd::float2& matrix) {
+    std::cout << "{ " << matrix.x << ", " << matrix.y  << " }";
+    return os;
+}
+typedef char simd_packed_char3 __attribute__((ext_vector_type(3)));
+
+float CosOfVec(simd_float2 a, simd_float2 b, bool& orientation) {
+    if (simd_cross(a, b).z >= 0) {
+        orientation = 0;
+    } else {
+        orientation = 1;
+    }
+    return simd_dot(a, b) / (simd_length(a) * simd_length(b));
+}
+
+float CosOfVec(simd_float3 a, simd_float3 b, bool& orientation) {
+    if (simd_cross(a, b).z > 0) {
+        orientation = 0;
+    } else {
+        orientation = 1;
+    }
+    return simd_dot(a, b) / (simd_length(a) * simd_length(b));
+}
+
+int ring(int index, int size) {
+    if (index >= 0) {
+        return index % size;
+    } else {
+        return size + (index % size);
+    }
+}
+
+
+
+void PatternFill(void* destination, void* pattern, size_t patternSize, uint32_t n) {
+    uint32_t exp = 0;
+    uint32_t pO2 = 1;
+    while ((1u << (exp + 1)) <= n) {
+        ++exp;
+    }
+    
+    memcpy(destination, pattern, patternSize);
+    for (int i = 1; i < exp+1; i++) {
+        memcpy((char*)destination + patternSize * pO2, destination, patternSize*pO2);
+        // ByteShift To Multiply By 2
+        pO2 <<= 1;
+    }
+    
+    memcpy((char*)destination + patternSize * ((int)pO2), destination, (n - pO2) * patternSize);
+}
+
+class Timer {
+public:
+     Timer() {
+        m_startTime = std::chrono::high_resolution_clock::now();
+    }
+    ~Timer() {
+        Stop();
+    }
+    
+    void Stop() {
+        auto endPointTime = std::chrono::high_resolution_clock::now();
+        auto start = std::chrono::time_point_cast<std::chrono::nanoseconds>(m_startTime).time_since_epoch().count();
+        auto end = std::chrono::time_point_cast<std::chrono::nanoseconds>(endPointTime).time_since_epoch().count();
+        auto duration = end - start;
+        double ms = duration * 0.001;
+        std::cout << "It took " << duration << " ns " << ms << " ms " <<  "\n";
+    }
+private:
+    std::chrono::time_point<std::chrono::high_resolution_clock> m_startTime;
+};
+
+CVPixelBufferRef createPixelBuffer(uint8_t *frameData, size_t width, size_t height, size_t channels) {
+    NSDictionary *pixelAttributes = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
+    
+    CVPixelBufferRef pixelBuffer;
+    CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)pixelAttributes, &pixelBuffer);
+
+    CVPixelBufferLockBaseAddress(pixelBuffer, 0);
+    void *bufferAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
+
+    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
+     
+     // Assuming channels is the number of bytes per pixel (should be 4 for BGRA)
+     size_t copyBytesPerRow = width * channels;
+     
+     // Copy row by row to respect the pixel buffer's stride.
+     for (size_t row = 0; row < height; row++) {
+         memcpy((uint8_t *)bufferAddress + row * bytesPerRow,
+                frameData + row * copyBytesPerRow,
+                copyBytesPerRow);
+     }
+
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+    return pixelBuffer;
+}
+
+CMSampleBufferRef createSampleBuffer(CVPixelBufferRef pixelBuffer, CMTime pts) {
+    CMVideoFormatDescriptionRef videoInfo;
+    CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, &videoInfo);
+
+    CMSampleTimingInfo timing = { .duration = CMTimeMake(1, 30), .presentationTimeStamp = pts, .decodeTimeStamp = kCMTimeInvalid };
+    CMSampleBufferRef sampleBuffer;
+    CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, pixelBuffer, videoInfo, &timing, &sampleBuffer);
+
+    CFRelease(videoInfo);
+    return sampleBuffer;
+}
+
+class GPUManager {
+public:
+    id<MTLDevice> metalDevice = MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> gCommandQueue = [metalDevice newCommandQueue];
+    
+    id<MTLLibrary> library = [metalDevice newDefaultLibrary];
+    
+    id<MTLComputePipelineState> blendCompute;
+    bool blendInit = false;
+    
+    id<MTLComputePipelineState> invertImgCompute;
+    bool invertInitImg = false;
+    
+    id<MTLComputePipelineState> chromaKeyCompute;
+    bool chromaKeyInit = false;
+    
+    id<MTLComputePipelineState> AddImgCompute;
+    bool AddImgInit = false;
+    id<MTLComputePipelineState> AddIntCompute;
+    bool AddIntInit = false;
+    id<MTLComputePipelineState> AddFloatCompute;
+    bool AddFloatInit = false;
+    
+    id<MTLComputePipelineState> SubImgCompute;
+    bool SubImgInit = false;
+    id<MTLComputePipelineState> SubIntCompute;
+    bool SubIntInit = false;
+    id<MTLComputePipelineState> SubFloatCompute;
+    bool SubFloatInit = false;
+    
+    id<MTLComputePipelineState> MulAllCompute;
+    bool MulAllInit = false;
+
+    id<MTLComputePipelineState> ConversionAll;
+    bool ConversionAllInit = false;
+    
+    id<MTLComputePipelineState> DerivativeAll;
+    bool DerivativeAllInit = false;
+    
+    void initBlend() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"BlendCompute"];
+        blendCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        blendInit = true;
+    }
+    
+    void initInvert() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"InvertImgCompute"];
+        invertImgCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        invertInitImg = true;
+    }
+    
+    void initchromaKey() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"ChromaKeyCompute"];
+        chromaKeyCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        chromaKeyInit = true;
+    }
+    
+    void initAddImg() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"AddGPU_C"];
+        AddImgCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        AddImgInit = true;
+    }
+    
+    void initAddInt() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"AddGPU_I"];
+        AddIntCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        AddIntInit = true;
+    }
+    
+    void initAddFloat() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"AddGPU_F"];
+        AddFloatCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        AddFloatInit = true;
+    }
+    
+    void initSubImg() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"AddGPU_C"];
+        AddImgCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        AddImgInit = true;
+    }
+    
+    void initSubInt() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"SubGPU_I"];
+        SubIntCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        SubIntInit = true;
+    }
+    
+    void initSubFloat() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"SubGPU_F"];
+        SubFloatCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        SubFloatInit = true;
+    }
+    void initMulAll() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"MulGPU_All"];
+        MulAllCompute = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        MulAllInit = true;
+    }
+    void initConversionAll() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"ConversionGPU_All"];
+        ConversionAll = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        ConversionAllInit = true;
+    }
+    void initDerivativeAll() {
+        NSError* error = nil;
+        id<MTLFunction> func = [library newFunctionWithName:@"DerivativeGPU_All"];
+        DerivativeAll = [metalDevice newComputePipelineStateWithFunction:func error:&error];
+        DerivativeAllInit = true;
+    }
+};
+
+static GPUManager GlobalGPUManager = GPUManager();
+
+template <typename T, int dims>
+struct nested_initializer_list;
+
+template <typename T>
+struct nested_initializer_list<T, 1> {
+    using type = std::initializer_list<T>;
+};
+
+template <typename T, int dims>
+struct nested_initializer_list {
+    using type = std::initializer_list<typename nested_initializer_list<T, dims - 1>::type>;
+};
+
+template <int dims, typename Type>
+class MatrixH {
+public:
+    Type* buffer;
+    size_t shape[dims];
+    size_t total_size;
+    id<MTLBuffer> metalBuffer = nil;
+    uint8_t flags = 0;
+    
+    using initializer_type = typename nested_initializer_list<Type, dims>::type;
+    MatrixH(initializer_type nestedList) {
+        total_size = 1;
+        computeShape(nestedList, 0);
+        buffer = new Type[total_size];
+        int k = 0;
+        writeInBuffer(nestedList, k);
+        metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+    }
+    
+    MatrixH()
+      : buffer(nullptr), total_size(0), metalBuffer(nullptr) {
+          std::cout << "Created" << "\n";
+      }
+    
+    template <typename T>
+    struct is_initializer_list : std::false_type {};
+
+    template <typename T>
+    struct is_initializer_list<std::initializer_list<T>> : std::true_type {};
+    
+    template <typename T>
+    void computeShape(const T& nestedList, int d) {
+        if constexpr (is_initializer_list<T>::value) {
+            if (d == dims - 1) {
+                shape[d] = nestedList.size();
+                total_size *= nestedList.size();
+            } else {
+                shape[d] = nestedList.size();
+                total_size *= nestedList.size();
+                computeShape(*nestedList.begin(), d+1);
+            }
+        }
+    }
+    
+    template <typename T>
+    void writeInBuffer(const T& nestedList, int& currentIndex) {
+        if constexpr (std::is_same<T, std::initializer_list<Type>>::value) {
+            memcpy(buffer + currentIndex, nestedList.begin(), nestedList.size() * sizeof(Type));
+            currentIndex += nestedList.size();
+        } else {
+            for (auto i: nestedList) {
+                writeInBuffer(i, currentIndex);
+            }
+        }
+        
+    };
+    
+    MatrixH(size_t reserveCapacity) {
+        buffer = new Type[reserveCapacity];
+        shape[0] = reserveCapacity;
+        total_size = reserveCapacity;
+        metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+    }
+    
+
+    
+    static MatrixH<dims, Type> solid() {
+        MatrixH<dims, Type> outputM;
+    }
+    
+    MatrixH<dims, Type> copy() {
+        MatrixH<dims, Type> result;
+        result.buffer = new Type[total_size];
+        memcpy(buffer, result.buffer, sizeof(Type) * result.total_size);
+        result.total_size = total_size;
+        memcpy(result.shape, shape, sizeof(size_t) * dims);
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    void buildMetalBuffer() {
+        metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+    }
+    void copyFrom(MatrixH<dims, Type>& input) {
+        if (!buffer) {
+            buffer = new Type[input.total_size];
+            total_size = input.total_size;
+        }
+        
+        memcpy(buffer, input.buffer, sizeof(Type) * input.total_size);
+        memcpy(shape,input.shape, sizeof(size_t) * dims);
+        metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+    }
+    
+    static size_t accumul(const std::vector<size_t>& shape) {
+        size_t acc = 1;
+        for (int i = 0; i < shape.size(); i ++) {
+            acc *= shape[i];
+        }
+        return acc;
+    }
+    
+    size_t accumul(int start, int end) const {
+        size_t acc = 1;
+        for (int i = start; i < end; i ++) {
+            acc *= shape[i];
+        }
+        return acc;
+    }
+    
+    bool compareShapes(size_t* Othershape) {
+        bool res = true;
+        for (int i = 0; i < dims; i ++) {
+            if (shape[i] != Othershape[i]) {
+                res = false;
+            }
+        }
+        return res;
+    }
+    
+    bool compareShapes(size_t* Othershape, int end) {
+        if (end < 0) {
+            end = dims - end;
+        }
+        bool res = true;
+        for (int i = 0; i < end; i ++) {
+            if (shape[i] != Othershape[i]) {
+                res = false;
+            }
+        }
+        return res;
+    }
+    
+    static MatrixH<dims, Type> constant(const std::vector<size_t>& shapeI ,Type value) {
+        MatrixH<dims, Type> result;
+        for (int i = 0; i< dims; i++) {
+            result.shape[i] = shapeI[i];
+        }
+        result.total_size = accumul(shapeI);
+        result.buffer = new Type[result.total_size];
+        std::fill(result.buffer, result.buffer + result.total_size, value);
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    template <int dimsI>
+    static MatrixH<dims, Type> repeating(const std::vector<size_t>& shapeI, MatrixH<dimsI, Type>& pattern) {
+        MatrixH<dims, Type> result;
+        if (shapeI.size() + dimsI != dims) {
+            std::cerr << "Dimensions Dont Add up, Pattern: " << dimsI << " + Repeat:" << shapeI.size() << " != Total Dim" << dims << "\n";
+        }
+        
+        for (int i = 0; i < shapeI.size(); i++) {
+            result.shape[i] = shapeI[i];
+        }
+        for (int i = 0; i < dimsI; i++) {
+            result.shape[shapeI.size() + i] = pattern.shape[i];
+        }
+        
+        result.total_size = result.accumul(0, dims);
+        result.buffer = new Type[result.total_size];
+        
+//        for (int i = 0; i < result.accumul(0, shapeI.size()); ++i) {
+//            memcpy(result.buffer + i * pattern.total_size, pattern.buffer, pattern.total_size * sizeof(Type));
+//        }
+        PatternFill(result.buffer, pattern.buffer, pattern.total_size * sizeof(Type), result.accumul(0, shapeI.size()));
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    static MatrixH<dims, Type> Range(Type start, std::initializer_list<size_t> shapeI) {
+        MatrixH<dims, Type> result;
+        std::copy(shapeI.begin(), shapeI.end(), result.shape);
+        result.total_size = result.accumul(0, dims);
+        result.buffer = new Type[result.total_size];
+        
+        for (int i = 0; i < result.total_size; i++) {
+            result.buffer[i] = i+start;
+        }
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    void printShape() {
+        std::cout << "Shape is { ";
+        for (int i=0; i<dims; i++) {
+            std::cout << shape[i] << ", ";
+        }
+        std::cout << "}\n";
+    }
+    CGColorRef createCGColor(float r, float g, float b, float a) {
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        CGFloat components[] = {r, g, b, a};
+        CGColorRef color = CGColorCreate(colorSpace, components);
+        CGColorSpaceRelease(colorSpace);
+        return color;  // Remember to CFRelease when done using it
+    }
+
+    CGColorRef createCGColorFromMatrixH(const MatrixH<1, int> &colorMat) {
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        CGFloat components[] = {colorMat.buffer[0] / 255.0, colorMat.buffer[1] / 255.0, colorMat.buffer[2] / 255.0, colorMat.buffer[3] / 255.0};
+        CGColorRef color = CGColorCreate(colorSpace, components);
+        CGColorSpaceRelease(colorSpace);
+        return color;  // Remember to CFRelease when done using it
+    }
+
+
+    void drawText(char* text, MatrixH<1, int> point, const MatrixH<1, int>& colorMat, float fontSize) {
+        if (colorMat.total_size != 4) {
+            std::cerr << "Error: 4 arguments are required for colour" << "\n";
+            return;
+        }
+        
+        if (point.total_size != 2) {
+            std::cerr << "Error: 2 arguments are required for position" << "\n";
+            return;
+        }
+        CGColorRef color = createCGColorFromMatrixH(colorMat);
+        
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        size_t widthsize = total_size / shape[0];
+        CGContextRef context = CGBitmapContextCreate(
+                                                     buffer, shape[1], shape[0], 8 * sizeof(Type), sizeof(Type) * widthsize, colorSpace, kCGImageAlphaPremultipliedLast
+        );
+        
+        if (!context) {
+            fprintf(stderr, "Failed to create bitmap context!\n");
+            CGColorSpaceRelease(colorSpace);
+        }
+
+        CFStringRef stringRef = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
+        CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), fontSize, NULL);
+        
+        NSDictionary *attributes = @{ (__bridge id)kCTFontAttributeName: (__bridge id)font, (__bridge id)kCTForegroundColorAttributeName: (__bridge id)color };
+        NSAttributedString *attributedString = [[NSAttributedString alloc] initWithString:(__bridge NSString *)stringRef attributes:attributes];
+        
+        
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attributedString);
+        
+        CGContextSetTextPosition(context, point.buffer[0], point.buffer[1]);
+        CGContextSetTextDrawingMode(context, kCGTextFillClip);
+        
+        // Draw text
+        CTLineDraw(line, context);
+    }
+
+    
+    static MatrixH<dims, Type> blend(MatrixH<dims, Type>& mat1, MatrixH<dims, Type>& mat2) {
+        MatrixH<dims, Type> output;
+        for (int i = 0; i < dims; i++) {
+            if (mat1.shape[i] != mat2.shape[i]) {
+                std::cerr << "shape error \n";
+                return output;
+            }
+            output.shape[i] = mat1.shape[i];
+        }
+        output.total_size = mat1.total_size;
+        output.buffer = new Type[output.total_size];
+        output.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:output.buffer length:output.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        if (!GlobalGPUManager.blendInit) {
+            GlobalGPUManager.initBlend();
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(mat1.shape[0] * mat1.shape[1],1, 1);
+        
+        
+        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:mat1.buffer length:mat1.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:mat2.buffer length:mat2.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        
+        id<MTLBuffer> buffer3 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:output.buffer length:output.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        
+        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+        [commandEncoder setBuffer:buffer2 offset:0 atIndex:1];
+        [commandEncoder setBuffer:buffer3 offset:0 atIndex:2];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.blendCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+        return output;
+    }
+    
+    void invertImg(bool evenAlpha) {
+
+        
+        if (!GlobalGPUManager.invertInitImg) {
+            GlobalGPUManager.initInvert();
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(shape[0] * shape[1],1, 1);
+        
+        
+        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+
+        
+        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+        [commandEncoder setBytes:&evenAlpha length:sizeof(bool) atIndex:1];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.invertImgCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+    }
+    
+    void chromaKeyImg(simd_packed_char3 key) {
+
+        
+        if (!GlobalGPUManager.chromaKeyInit) {
+            GlobalGPUManager.initchromaKey();
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(shape[0] * shape[1],1, 1);
+        
+        
+        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:this->buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+
+        
+        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+        [commandEncoder setBytes:&key length:sizeof(simd_packed_char3) atIndex:1];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.chromaKeyCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+    }
+    
+    MatrixH<dims, Type> addImg(MatrixH<dims, Type> &other, bool evenAlpha) {
+        MatrixH<dims, Type> result;
+        result.buffer = new Type[total_size];
+        result.total_size = total_size;
+        memcpy(result.shape, shape, sizeof(size_t) * dims);
+        
+        if (!GlobalGPUManager.AddImgInit) {
+            GlobalGPUManager.initAddImg();
+        }
+        
+        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:other.buffer length:other.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        id<MTLBuffer> buffer3 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(shape[0] * shape[1], 1, 1);
+        
+        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+        [commandEncoder setBuffer:buffer2 offset:0 atIndex:1];
+        [commandEncoder setBuffer:buffer3 offset:0 atIndex:2];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.AddImgCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+        
+        return result;
+    }
+    
+    MatrixH<dims, Type> MulConst(Type constant) {
+        MatrixH<dims, Type> result;
+        result.buffer = new Type[total_size];
+        result.total_size = total_size;
+        memcpy(result.shape, shape, sizeof(size_t) * dims);
+        
+        if (!GlobalGPUManager.MulAllInit) {
+            GlobalGPUManager.initMulAll();
+        }
+        
+        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:&constant length:sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        id<MTLBuffer> buffer3 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(total_size, 1, 1);
+        
+        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+        [commandEncoder setBuffer:buffer2 offset:0 atIndex:1];
+        [commandEncoder setBuffer:buffer3 offset:0 atIndex:2];
+        
+        int type = 0;
+        size_t stride = 1;
+        
+        if constexpr (std::is_integral<Type>::value) {
+            type = 0;
+        } else if constexpr (std::is_floating_point<Type>::value) {
+            type = 1;
+        } else {
+            type = 2;
+        }
+        
+        [commandEncoder setBytes:&type length:sizeof(int) atIndex:3];
+        [commandEncoder setBytes:&stride length:sizeof(size_t) atIndex:4];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.MulAllCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+        
+        return result;
+    }
+    
+    template <int dims2>
+    MatrixH<dims, Type> MulMat(const MatrixH<dims2, Type>& other) {
+        size_t stride = 1;
+        size_t strideI = 1;
+        for (int i = 0; i < dims; i++) {
+            for (int j = 0; j < dims2; j++) {
+                if (shape[i] == other.shape[j]) {
+                    stride = shape[i];
+                    strideI = accumul(i+1, dims);
+                }
+            }
+        }
+        MatrixH<dims, Type> result;
+        result.buffer = new Type[total_size];
+        result.total_size = total_size;
+        memcpy(result.shape, shape, sizeof(size_t) * dims);
+        result.buildMetalBuffer();
+        
+        if (!GlobalGPUManager.MulAllInit) {
+            GlobalGPUManager.initMulAll();
+        }
+        
+//        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:other.buffer length:other.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer3 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(total_size, 1, 1);
+        
+        [commandEncoder setBuffer:metalBuffer offset:0 atIndex:0];
+        [commandEncoder setBuffer:other.metalBuffer offset:0 atIndex:1];
+        [commandEncoder setBuffer:result.metalBuffer offset:0 atIndex:2];
+        
+        int type = 0;
+        
+        
+        if constexpr (std::is_integral<Type>::value) {
+            if (std::is_unsigned<Type>::value) {
+                type = 2;
+            } else {
+                type = 0;
+            }
+            
+        } else if constexpr (std::is_floating_point<Type>::value) {
+            type = 1;
+        } else {
+            type = 3;
+        }
+        
+        [commandEncoder setBytes:&type length:sizeof(int) atIndex:3];
+        [commandEncoder setBytes:&stride length:sizeof(size_t) atIndex:4];
+        [commandEncoder setBytes:&strideI length:sizeof(size_t) atIndex:5];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.MulAllCompute];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+        
+        return result;
+    }
+    
+    template <int dims2>
+    MatrixH<dims, Type> operator*(const MatrixH<dims2, Type>& other){
+        return MulMat(other);
+    }
+    
+    static MatrixH<dims, Type> concat(MatrixH<dims, Type>& Mat1, MatrixH<dims, Type>& Mat2, int axis) {
+        MatrixH<dims, Type> output;
+        for (int i = 0; i < dims; i++) {
+            if (i == axis) {
+                output.shape[i] = Mat1.shape[i] + Mat2.shape[i];
+            } else {
+                output.shape[i] = Mat1.shape[i];
+            }
+        }
+        output.total_size = output.accumul(0, dims);
+        output.buffer = new Type[output.total_size];
+        
+        size_t noOfOpp = output.accumul(0, axis);
+        size_t stride = output.accumul(axis, dims);
+        
+        size_t strideMat1 = Mat1.accumul(axis, dims);
+        
+        size_t strideMat2 = Mat2.accumul(axis, dims);
+        
+        for (int i = 0; i < noOfOpp; i++) {
+            memcpy(output.buffer + i * stride, Mat1.buffer + i * strideMat1, strideMat1 * sizeof(Type));
+            memcpy(output.buffer + strideMat1 + i * stride, Mat2.buffer + i * strideMat2, strideMat2 * sizeof(Type));
+        }
+        
+        return output;
+    }
+    
+    static void concat(MatrixH<dims, Type>& Mat1, MatrixH<dims, Type>& Mat2, MatrixH<dims, Type>& output, int axis) {
+        for (int i = 0; i < dims; i++) {
+            if (i == axis) {
+                output.shape[i] = Mat1.shape[i] + Mat2.shape[i];
+            } else {
+                output.shape[i] = Mat1.shape[i];
+            }
+        }
+        
+        if (output.total_size != output.accumul(0, dims)) {
+            delete [] output.buffer;
+            output.total_size = output.accumul(0, dims);
+            output.buffer = new Type[output.total_size];
+        }
+
+        size_t noOfOpp = output.accumul(0, axis);
+        size_t stride = output.accumul(axis, dims);
+        
+        size_t strideMat1 = Mat1.accumul(axis, dims);
+        
+        size_t strideMat2 = Mat2.accumul(axis, dims);
+        
+        for (int i = 0; i < noOfOpp; i++) {
+            memcpy(output.buffer + i * stride, Mat1.buffer + i * strideMat1, strideMat1 * sizeof(Type));
+            memcpy(output.buffer + strideMat1 + i * stride, Mat2.buffer + i * strideMat2, strideMat2 * sizeof(Type));
+        }
+    }
+    
+    static void concatID(MatrixH<dims, Type>& Mat1, MatrixH<dims, Type>& Mat2, MatrixH<dims+1, Type>& output) {
+        int axis = dims+1;
+        for (int i = 0; i < dims; i++) {
+            if (i == axis) {
+                output.shape[i] = Mat1.shape[i] + Mat2.shape[i];
+            } else {
+                output.shape[i] = Mat1.shape[i];
+            }
+        }
+        
+        if (output.total_size != output.accumul(0, dims)) {
+            delete [] output.buffer;
+            output.total_size = output.accumul(0, dims);
+            output.buffer = new Type[output.total_size];
+        }
+
+        size_t noOfOpp = output.accumul(0, axis);
+        size_t stride = output.accumul(axis, dims);
+        
+        size_t strideMat1 = Mat1.accumul(axis, dims);
+        
+        size_t strideMat2 = Mat2.accumul(axis, dims);
+        
+        for (int i = 0; i < noOfOpp; i++) {
+            memcpy(output.buffer + i * stride, Mat1.buffer + i * strideMat1, strideMat1 * sizeof(Type));
+            memcpy(output.buffer + strideMat1 + i * stride, Mat2.buffer + i * strideMat2, strideMat2 * sizeof(Type));
+        }
+        
+        return output;
+    }
+    
+    
+    void drawRect(simd_int4 rect, MatrixH<dims-2, Type> element) {
+        int X = rect[0];
+        int Y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        for (int i = 0; i < dims - 2; i++) {
+            if (shape[i+2] != element.shape[i]) {
+                std::cerr << "Error Dimensions not equal at index " << i << "as " << shape[i+2] << " != " << element.shape[i] << "\n";
+                std::cerr << shape << " != " << element.shape << "\n";
+                return;
+            }
+        }
+        
+        
+        if (X + width > shape[1] || Y + height > shape[0]) {
+            std::cerr << "Error Dimensions excedeError Dimensions excede \n";
+            return;
+        }
+        
+        
+        size_t widthsize = total_size / shape[0];
+        size_t elementSize = total_size / (shape[0] * shape[1]);
+        
+        Type* rowBuffer = new Type[width * element.total_size];
+        
+        for (size_t i = 0; i < width; i++) {
+            memcpy(buffer + Y * widthsize + (X + i) * elementSize, element.buffer, element.total_size * sizeof(Type));
+        }
+        
+        for (int j = Y+1; j < Y + height; j++) {
+            memcpy(buffer + j * widthsize + X * elementSize , buffer + Y * widthsize + X * elementSize, element.total_size * width * sizeof(Type));
+        }
+    }
+    
+    simd_float2 Normalise(simd_int2 deviceCoord) {
+        simd_float2 size = simd_make_float2(shape[1], shape[0]);
+        
+        return simd_make_float2((float)deviceCoord.x, (float)deviceCoord.y) / size;
+    }
+    
+    void drawRect(simd_int2 p1, simd_int2 p2, MatrixH<dims, Type> element) {
+        for (int i = 0; i < shape.size() - 2; i++) {
+            if (shape[i+2] != element.shape[i]) {
+                std::cerr << "Error Dimensions not equal at index " << i << "as " << shape[i+2] << " != " << element.shape[i] << "\n";
+                std::cerr << shape << " != " << element.shape << "\n";
+                return;
+            }
+        }
+        
+        auto xDiff = p1.x-p2.x;
+        auto yDiff = p1.y-p2.y;
+        
+        int width = abs(xDiff);
+        int height = abs(yDiff);
+        
+        int X;
+        int Y;
+        
+        if (xDiff > 0) {
+            X = p2.x;
+        } else {
+            X = p1.x;
+        }
+        
+        if (yDiff > 0) {
+            Y = p2.y;
+        } else {
+            Y = p1.y;
+        }
+        
+        if (X + width > shape[1] || Y + height > shape[0]) {
+            std::cerr << "Error Dimensions excede \n";
+            return;
+        }
+        
+        
+        size_t widthsize = total_size / shape[0];
+        size_t elementSize = total_size / (shape[0] * shape[1]);
+        
+        Type* rowBuffer = new Type[width * element.total_size];
+        
+        for (size_t i = 0; i < width; i++) {
+            memcpy(buffer + Y * widthsize + (X + i) * elementSize, element.buffer, element.total_size * sizeof(Type));
+        }
+        
+        for (int j = Y+1; j < Y + height; j++) {
+            memcpy(buffer + j * widthsize + X * elementSize , buffer + Y * widthsize + X * elementSize, element.total_size * width * sizeof(Type));
+        }
+    }
+    void drawElipse(const simd_int4& rect, const MatrixH<dims-2, Type>& element) {
+        int X = rect[0];
+        int Y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        for (int i = 0; i < dims - 2; i++) {
+            if (shape[i+2] != element.shape[i]) {
+                std::cerr << "Elipse: Error Dimensions not equal at index " << i << "as " << shape[i+2] << " != " << element.shape[i] << "\n";
+                std::cerr << shape << " != " << element.shape << "\n";
+                return;
+            }
+        }
+        if (X + width > shape[1] || Y + height > shape[0]) {
+            std::cerr << "Error Dimensions excede \n";
+            return;
+        }
+        
+        
+        size_t widthsize = total_size / shape[0];
+        size_t elementSize = total_size / (shape[0] * shape[1]);
+        auto centre = simd_make_float2(X + (width / 2.0), Y + (height / 2.0));
+        auto rad = simd_make_float2(width, height) / 2;
+        
+        for (int i = X; i < X + width; i ++) {
+            for (int j = Y; j < Y + height; j ++) {
+                auto coord = simd_make_float2(i, j);
+                float S1 = simd_dot(((coord - centre) / rad), ((coord - centre) / rad)) - 1.0;
+                
+                if (S1 < 0.0) {
+                    memcpy(buffer + j * widthsize + i * elementSize , element.buffer, element.total_size * sizeof(Type));
+                }
+            }
+        }
+    }
+    
+    simd_float4 toSimdFloat4() {
+        return simd_make_float4(buffer[0], buffer[1], buffer[2], buffer[3]);
+    }
+    
+    simd_float4 toSimdFloat4(size_t i, size_t j) {
+        size_t offset = i * (shape[1] * 4) + j * (4);
+        return simd_make_float4(buffer[offset + 0], buffer[offset + 1], buffer[offset + 2], buffer[offset + 3]);
+    }
+    CVPixelBufferRef createPixelBufferFromMat() const {
+        
+        size_t width = shape[1];
+        size_t height = shape[0];
+        size_t channels = shape[2];
+        NSDictionary *pixelAttributes = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
+        
+        CVPixelBufferRef pixelBuffer;
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)pixelAttributes, &pixelBuffer);
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, 0);
+        void *bufferAddress = CVPixelBufferGetBaseAddress(pixelBuffer);
+
+        size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
+         
+         // Assuming channels is the number of bytes per pixel (should be 4 for BGRA)
+         size_t copyBytesPerRow = width * channels;
+         
+         // Copy row by row to respect the pixel buffer's stride.
+         for (size_t row = 0; row < height; row++) {
+             memcpy((uint8_t *)bufferAddress + row * bytesPerRow,
+                    buffer + row * copyBytesPerRow,
+                    copyBytesPerRow);
+         }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+        return pixelBuffer;
+    }
+    
+    static MatrixH<3, uint8_t> fromImage(bool includeDepth) {
+        #if !TARGET_OS_IPHONE
+        CFStringRef path = CFStringCreateWithCString(NULL, "/Users/adityadude/Documents/IMG_1278.JPG", kCFStringEncodingUTF8);
+        CFURLRef url = CFURLCreateWithFileSystemPath(NULL, path, kCFURLPOSIXPathStyle, false);
+        CGImageSourceRef source = CGImageSourceCreateWithURL(url, NULL);
+        CGImageRef cgImage = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(url);
+        CFRelease(path);
+        #endif
+
+        #if TARGET_OS_IPHONE
+        UIImage *image = [UIImage imageNamed:@"IMG_1278"];
+        CGImageRef cgImage = image.CGImage;
+        #endif
+
+        if (!cgImage) {
+            std::cerr << "Failed to create CGImage" << std::endl;
+//            return;
+        }
+        size_t Imgwidth = CGImageGetWidth(cgImage);
+        size_t Imgheight = CGImageGetHeight(cgImage);
+        std::cout << "Img of Width: " <<Imgwidth<<"and Height: " << Imgheight << "Loaded \n";
+        size_t bytesPerRow = 4 * Imgwidth;
+        void *data = malloc(bytesPerRow * Imgheight);
+        CGContextRef context = CGBitmapContextCreate(data, Imgwidth, Imgheight, 8, bytesPerRow,
+                                                     CGImageGetColorSpace(cgImage),
+                                                     kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGContextDrawImage(context, CGRectMake(0, 0, Imgwidth, Imgheight), cgImage);
+        CGContextRelease(context);
+        CGImageRelease(cgImage);
+        
+        uint8_t* pixelData = static_cast<uint8_t*>(data);
+        
+        MatrixH<3, uint8_t> result;
+        result.buffer = pixelData;
+        result.shape[0] = Imgheight;
+        result.shape[1] = Imgwidth;
+        result.shape[2] = 4;
+        result.total_size = Imgwidth * Imgheight * 4;
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    static MatrixH<4, uint8_t> fromVideo(const char* vidPath) {
+    //    const char* vidPath = "/Users/adityadude/Downloads/WhatsApp Video 2025-01-01 at 14.49.11.mp4";
+        NSString *filePath = [NSString stringWithUTF8String:vidPath];
+        
+        NSURL* url = [NSURL fileURLWithPath:filePath];
+        AVURLAsset* asset = [[AVURLAsset alloc] initWithURL:url options:nil];
+        NSLog(@"%@", asset);
+        if (!asset) {
+            
+            std::cerr << "Asset Invalid \n";
+        }
+        __block AVAssetTrack* videoTrack;
+        
+        [asset loadTracksWithMediaType:AVMediaTypeVideo completionHandler:^(NSArray<AVAssetTrack *> * videoArray, NSError * _Nullable) {
+            videoTrack = videoArray.firstObject;
+        }];
+        AVAssetReader* reader = [[AVAssetReader alloc] initWithAsset:asset error:nil];
+        NSDictionary* outputSettings = @{
+                (NSString*)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)  // 4-channel (BGRA)
+        };
+        for (AVAssetTrack *track in asset.tracks) {
+            NSLog(@"Track media type: %@", track.mediaType);
+        }
+        @try {
+            AVAssetReaderTrackOutput* trackOutput = [[AVAssetReaderTrackOutput alloc] initWithTrack:videoTrack outputSettings:outputSettings];
+            // Proceed with using trackOutput
+        }
+        @catch (NSException *exception) {
+            NSLog(@"Exception occurred: %@, %@", exception.name, exception.reason);
+            // Handle the exception appropriately
+        }
+        AVAssetReaderTrackOutput* trackOutput = [[AVAssetReaderTrackOutput alloc] initWithTrack:videoTrack outputSettings:outputSettings];
+        [reader addOutput:trackOutput];
+        
+        if ([NSThread isMainThread]) {
+            NSLog(@"Running on the main thread");
+        } else {
+            NSLog(@"Not running on the main thread");
+        }
+        
+        // Blocking the Thread till we load the duration async
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        
+        __block CMTime duration;
+
+        [asset loadValuesAsynchronouslyForKeys:@[@"duration"] completionHandler:^{
+            NSError *error = nil;
+            AVKeyValueStatus status = [asset statusOfValueForKey:@"duration" error:&error];
+            if (status == AVKeyValueStatusLoaded) {
+                duration = asset.duration;
+            } else {
+                // Handle error
+            }
+            dispatch_semaphore_signal(semaphore);
+        }];
+
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+        
+        [reader startReading];
+        
+        size_t frameCount = (size_t)(CMTimeGetSeconds(duration) * videoTrack.nominalFrameRate);
+        size_t width = (size_t)videoTrack.naturalSize.width;
+        size_t height = (size_t)videoTrack.naturalSize.height;
+        size_t channels = 4; // BGRA format has 4 channels
+        std::cout << "data " << frameCount <<" "<< height <<" " <<width<< " "<<channels;
+        uint8_t* values = new uint8_t[width*height*frameCount*channels];
+        NSLog(@"CMTime %f", CMTimeGetSeconds(duration));
+        
+        size_t frameIndex = 0;
+        while ([reader status] == AVAssetReaderStatusReading) {
+            CMSampleBufferRef sampleBuffer = [trackOutput copyNextSampleBuffer];
+            if (!sampleBuffer) {std::cout << "error "; break; }
+            CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+            CVPixelBufferLockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
+            uint8_t* baseAddress = (uint8_t*)CVPixelBufferGetBaseAddress(imageBuffer);
+            size_t bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer);
+            for (size_t y = 0; y < height; y++) {
+                memcpy(values + (frameIndex * height * width * channels) + (y * width * channels),
+                       baseAddress + (y * bytesPerRow),
+                       width * channels * sizeof(Type));
+            }
+            frameIndex++;
+            CVPixelBufferUnlockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
+        }
+        
+        MatrixH<4, uint8_t> result = MatrixH();
+        result.shape[0] = frameCount;
+        result.shape[1] = height;
+        result.shape[2] = width;
+        result.shape[3] = channels;
+        result.total_size = width*height*frameCount*channels;
+        result.buffer = values;
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        result.flags |= (1u << 2);
+        return result;
+    }
+    
+    void CopyToTexture(id<MTLTexture> texture) {
+        MTLRegion region = MTLRegionMake2D(0, 0, (NSUInteger)shape[1], (NSUInteger)shape[0]);
+        NSUInteger bytesPerRow = shape[1] * 4;  // 4 bytes per pixel for BGRA8
+        
+//        id<MTLBuffer> Metalbuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+        
+        id<MTLCommandBuffer> commandBuffer = [GlobalGPUManager.gCommandQueue commandBuffer];
+        id<MTLBlitCommandEncoder> blitEncoder = [commandBuffer blitCommandEncoder];
+
+        [blitEncoder copyFromBuffer:metalBuffer
+                       sourceOffset:0
+                  sourceBytesPerRow:bytesPerRow
+                sourceBytesPerImage:bytesPerRow * shape[0]
+                         sourceSize:region.size
+                          toTexture:texture
+                   destinationSlice:0
+                   destinationLevel:0
+                  destinationOrigin:region.origin];
+
+        [blitEncoder endEncoding];
+        [commandBuffer commit];
+    }
+    
+    id<MTLTexture> ToMTLTexture() {
+        id<MTLTexture> resultTexture;
+        MTLTextureDescriptor* drawableDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+                                                                                                width:(NSUInteger)shape[1]
+                                                                                               height:(NSUInteger)shape[0]
+                                                                                            mipmapped:NO];
+        drawableDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        // Use shared storage so the CPU can read the texture data.
+        drawableDesc.storageMode = MTLStorageModeShared;
+    
+    
+        resultTexture = [GlobalGPUManager.metalDevice newTextureWithDescriptor:drawableDesc];
+        
+        CopyToTexture(resultTexture);
+        
+        return resultTexture;
+    }
+    
+    void print() const {
+        if (!buffer) {return; }
+        if (dims == 1) {
+            std::cout << "{ ";
+            for (size_t i = 0; i < shape[0]; i++) {
+                std::cout << buffer[i] << " ,";
+            }
+            std::cout << "} \n";
+        }
+        else if (dims == 2) {
+            std::cout << "{ ";
+            for (size_t i = 0; i < shape[0]; i++) {
+                std::cout << "{ ";
+                for (size_t j = 0; j < shape[1]; j++) {
+                    std::cout << buffer[shape[1] * i + j] << " ";
+                }
+                std::cout << "} \n";
+            }
+            std::cout << "} \n";
+        } else if (dims == 3) {
+            for (size_t i = 0; i < shape[0]; i++) {
+                for (size_t j = 0; j < shape[1]; j++) {
+                    std::cout << "{ ";
+                    for (size_t k = 0; k < shape[2]; k++) {
+                        std::cout << buffer[shape[2]*(shape[1] * i + j) + k] << " ";
+                    }
+                    std::cout << "} ";
+                }
+                std::cout << std::endl;
+            }
+        } else if (dims == 4) {
+            for (size_t l = 0; l < shape[0]; l++) {
+                for (size_t i = 0; i < shape[1]; i++) {
+                    for (size_t j = 0; j < shape[2]; j++) {
+                        std::cout << "{ ";
+                        for (size_t k = 0; k < shape[3]; k++) {
+                            std::cout << buffer[shape[3]*(shape[2]*(shape[1] * l + i) + j)  + k] << " ";
+                        }
+                        std::cout << "} ";
+                    }
+                    std::cout << std::endl;
+                }
+                std::cout <<"\n";
+            }
+        }
+        
+        else {
+            std::cerr << "Printing only supported for 2D matrices." << std::endl;
+            return;
+        }
+
+    }
+    
+    
+    Type* operator()(size_t i) const {
+        Type* value = buffer + i * total_size / shape[0];
+        return value;
+    }
+    
+    Type* operator()(size_t i, size_t j) {
+        Type* value = buffer + i * (total_size / shape[0]) + j * (total_size / (shape[0] * shape[1]));
+        return value;
+    }
+    
+    Type* operator()(size_t i, size_t j, size_t k) {
+        Type* value = buffer + i * (total_size / shape[0]) + j * (total_size / (shape[0] * shape[1])) + k * (total_size / (shape[0] * shape[1] * shape[2]));
+        return value;
+    }
+    
+    template <int Newdims, typename OutType>
+    void To(MatrixH<Newdims, OutType>& output, int type) const {
+        
+        if (!GlobalGPUManager.ConversionAllInit) {
+            GlobalGPUManager.initConversionAll();
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(total_size ,1, 1);
+        
+        
+//        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:output.buffer length:output.total_size*sizeof(OutType) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+        
+        
+        [commandEncoder setBuffer:output.metalBuffer offset:0 atIndex:0];
+        [commandEncoder setBuffer:metalBuffer offset:0 atIndex:1];
+        [commandEncoder setBytes:&type length:sizeof(int) atIndex:2];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.ConversionAll];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+    }
+    
+    template <typename OutType>
+    void To(MatrixH<dims, OutType>& output, int type) const {
+        
+        if (!GlobalGPUManager.ConversionAllInit) {
+            GlobalGPUManager.initConversionAll();
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(total_size ,1, 1);
+        
+        
+//        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:output.buffer length:output.total_size*sizeof(OutType) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+        
+        
+        [commandEncoder setBuffer:output.metalBuffer offset:0 atIndex:0];
+        [commandEncoder setBuffer:metalBuffer offset:0 atIndex:1];
+        [commandEncoder setBytes:&type length:sizeof(int) atIndex:2];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.ConversionAll];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+    }
+    explicit operator MatrixH<dims, float>() const {
+        MatrixH<dims, float> result;
+        result.total_size = total_size;
+        result.buffer = new float[total_size];
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(float) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        std::memcpy(result.shape, shape, sizeof(size_t) * dims);
+        
+        this->To<float>(result, 0);
+
+        return result;
+    }
+    
+    template<int DimsNew>
+    explicit operator MatrixH<DimsNew, float>() const {
+        MatrixH<DimsNew, float> result;
+        uint8_t dimBias = 0;
+        int code = 00;
+        if (std::is_same<Type, simd_float2>::value) {
+            result.total_size = total_size * 2;
+            result.shape[DimsNew-1] = 2;
+            dimBias = 1;
+        } else if (std::is_same<Type, simd_float3>::value) {
+            result.total_size = total_size * 3;
+            result.shape[DimsNew-1] = 3;
+            dimBias = 1;
+        } else if (std::is_same<Type, simd_float4>::value) {
+            result.total_size = total_size * 4;
+            result.shape[DimsNew-1] = 4;
+            dimBias = 1;
+        } else if (std::is_same<Type, simd_float2x2>::value) {
+            result.total_size = total_size * 4;
+            result.shape[DimsNew-1] = 2;
+            result.shape[DimsNew-2] = 2;
+            dimBias = 2;
+        } else if (std::is_same<Type, simd_float3x3>::value) {
+            result.total_size = total_size * 9;
+            result.shape[DimsNew-1] = 3;
+            result.shape[DimsNew-2] = 3;
+            dimBias = 2;
+        } else if (std::is_same<Type, simd_float4x4>::value) {
+            result.total_size = total_size * 16;
+            result.shape[DimsNew-1] = 4;
+            result.shape[DimsNew-2] = 4;
+            dimBias = 2;
+        }
+        else {
+            result.total_size = total_size;
+        }
+        
+        result.buffer = new float[total_size];
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(uint8_t) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        std::memcpy(result.shape + (DimsNew - dims) - dimBias, shape, sizeof(size_t) * dims);
+        std::fill(result.shape, result.shape + (DimsNew - dims) - dimBias, 1);
+        
+        this->To<DimsNew, float>(result, 1);
+        
+
+        return result;
+    }
+    
+    template<int DimsNew>
+    explicit operator MatrixH<DimsNew, uint8_t>() const {
+        MatrixH<DimsNew, uint8_t> result;
+        result.total_size = total_size;
+        result.buffer = new uint8_t[total_size];
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(uint8_t) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        std::memcpy(result.shape, shape, sizeof(size_t) * dims);
+        std::fill(result.shape + dims, result.shape + DimsNew, 1);
+        
+        if (std::is_same<Type, uint8_t>::value) {
+            this->To<DimsNew, uint8_t>(result, 1);
+        }
+        else if (std::is_same<Type, int16_t>::value) {
+            this->To<DimsNew, uint8_t>(result, 3);
+        }
+        else {
+            std::cerr << "MatrixH: Type Not Suported Yet" << "\n";
+        }
+
+        return result;
+    }
+    
+    
+    void Add(MatrixH<dims, Type>& result, MatrixH<dims, Type> &other) {
+        
+        id<MTLComputePipelineState> computeState;
+        if constexpr (std::is_integral<Type>::value) {
+            if (!GlobalGPUManager.AddIntInit) {
+                GlobalGPUManager.initAddInt();
+            }
+            computeState = GlobalGPUManager.AddIntCompute;
+        } else if constexpr (std::is_floating_point<Type>::value) {
+            if (!GlobalGPUManager.AddFloatInit) {
+                GlobalGPUManager.initAddFloat();
+            }
+            computeState = GlobalGPUManager.AddFloatCompute;
+        } else {
+        }
+        
+
+        
+//        id<MTLBuffer> buffer1 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer2 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:other.buffer length:other.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer3 = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+        
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(total_size, 1, 1);
+        
+        [commandEncoder setBuffer:metalBuffer offset:0 atIndex:0];
+        [commandEncoder setBuffer:other.metalBuffer offset:0 atIndex:1];
+        [commandEncoder setBuffer:result.metalBuffer offset:0 atIndex:2];
+        [commandEncoder setComputePipelineState:computeState];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+    }
+    
+    MatrixH<dims, Type> operator+(MatrixH<dims, Type> &other) {
+        MatrixH<dims, Type> result;
+        result.buffer = new Type[total_size];
+        result.total_size = total_size;
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        memcpy(result.shape, shape, sizeof(size_t) * dims);
+        
+//        id<MTLDevice> metalDevice = MTLCreateSystemDefaultDevice();
+//        
+//        id<MTLBuffer> buffer1 = [metalDevice newBufferWithBytesNoCopy:buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer2 = [metalDevice newBufferWithBytesNoCopy:other.buffer length:other.total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        id<MTLBuffer> buffer3 = [metalDevice newBufferWithBytesNoCopy:result.buffer length:total_size*sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+//        }];
+//        
+//        id<MTLLibrary> lib = [metalDevice newDefaultLibrary];
+//        id<MTLFunction> func1;
+//        
+//        if constexpr (std::is_integral<Type>::value) {
+//            func1 = [lib newFunctionWithName:@"AddGPU_I"];
+//        } else if constexpr (std::is_floating_point<Type>::value) {
+//            func1 = [lib newFunctionWithName:@"AddGPU_F"];
+//        } else {
+//            func1 = [lib newFunctionWithName:@"AddGPU_C"];
+//        }
+//        
+//        
+//        NSError *error = nil;
+//        id<MTLComputePipelineState> computeState = [metalDevice newComputePipelineStateWithFunction:func1 error:&error];
+//        
+//        if (error) {
+//            NSLog(@"Adder: %@", error.localizedDescription);
+//        }
+//        
+//        id<MTLCommandQueue> commandQueue = [metalDevice newCommandQueue];
+//        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+//        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+//        
+//        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+//        auto _dispatchExecutionSize =  MTLSizeMake(total_size, 1, 1);
+//        
+//        [commandEncoder setBuffer:buffer1 offset:0 atIndex:0];
+//        [commandEncoder setBuffer:buffer2 offset:0 atIndex:1];
+//        [commandEncoder setBuffer:buffer3 offset:0 atIndex:2];
+//        [commandEncoder setComputePipelineState:computeState];
+//        [commandEncoder dispatchThreads:_dispatchExecutionSize
+//                  threadsPerThreadgroup:_threadsPerThreadgroup];
+//        
+//        [commandEncoder endEncoding];
+//        [commandBuffer commit];
+//        [commandBuffer waitUntilCompleted];
+        Add(result, other);
+        return result;
+    }
+    
+    template <size_t D = dims, typename = std::enable_if_t<(D > 1)>>
+    MatrixH<dims-1, Type> operator[] (int i) {
+        if (i < 0) {
+            i = shape[0] + i;
+        }
+        if (i >= shape[0]) {
+            throw std::invalid_argument( "Index Out Of range" );
+        }
+        MatrixH<dims-1, Type> result;
+        result.total_size = accumul(1, dims);
+        std::memcpy(result.shape, shape + 1, sizeof(size_t) * (dims-1));
+        result.buffer = buffer + result.total_size * i;
+        flags |= (1u << 0);      // sets bit 0 to
+        result.metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:result.buffer length:result.total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+        }];
+        return result;
+    }
+    
+    template <size_t D = dims, typename = std::enable_if_t<(D == 1)>>
+    Type operator[] (int i) const {
+        if (i < 0) {
+            i = shape[0] + i;
+        }
+        if (i >= shape[0]) {
+            throw std::invalid_argument( "Index Out Of range" );
+        }
+        return buffer[i];
+    }
+    
+    ~MatrixH() {
+//        std::cout << "Matrix Destroyed" << "\n";
+        if (flags & 0) {
+            delete [] buffer;
+        }
+        
+    }
+    
+    MatrixH(const MatrixH<dims, Type>& other) {
+        std::cout << "Copied" << "\n";
+        // copy constructor doesnt need to delete its buffer as  its called only on uninitlised matricies
+//        if () {
+            buffer = new Type[other.total_size];
+            total_size = other.total_size;
+            metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+            }];
+//        } else if (total_size != other.total_size) {
+//            // copy constructor doesnt need to delete it
+////            if (buffer) {
+////                delete [] buffer;
+////            }
+//            buffer = new Type[other.total_size];
+//            total_size = other.total_size;
+//
+//        }
+        
+        memcpy(buffer, other.buffer, sizeof(Type) * total_size);
+        memcpy(shape, other.shape, sizeof(size_t) * dims);
+    }
+    
+    MatrixH( MatrixH<dims, Type>&& other) {
+        std::cout << "Moved" << "\n";
+        if (buffer) {
+            delete [] buffer;
+        }
+        buffer = other.buffer;
+        other.buffer = nullptr;
+        memcpy(shape, other.shape, dims * sizeof(size_t));
+        metalBuffer = other.metalBuffer;
+        total_size = other.total_size;
+        
+        other.~MatrixH();
+    }
+    
+    // const fill
+    MatrixH<dims, Type>& operator=(Type value) {
+        memset(buffer, 0, total_size * sizeof(Type));
+        return *this;
+    }
+    
+    // copy assignment
+    MatrixH<dims, Type>& operator=(const MatrixH<dims, Type>& other) {
+        if (&other == this) { }
+        else if (total_size == other.total_size) {
+            std::cout << "Copy Assignment" << "\n";
+            memcpy(buffer, other.buffer, total_size * sizeof(Type));
+            memcpy(shape, other.shape, dims * sizeof(size_t));
+        } else {
+            std::cout << "Copy Create Assignment" << "\n";
+            if (buffer) {
+                delete [] buffer;
+            }
+            total_size = other.total_size;
+            buffer = new Type[total_size];
+            metalBuffer = [GlobalGPUManager.metalDevice newBufferWithBytesNoCopy:buffer length:total_size * sizeof(Type) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+            }];
+            memcpy(buffer, other.buffer, total_size * sizeof(Type));
+            memcpy(shape, other.shape, dims * sizeof(size_t));
+        }
+        return *this;
+    }
+    
+    MatrixH<dims, Type>& operator=(MatrixH<dims, Type>&& other) {
+        if (&other == this) { }
+//        else if (total_size == other.total_size) {
+//            std::cout << "Copy Assignment" << "\n";
+//            memcpy(buffer, other.buffer, total_size * sizeof(Type));
+//            memcpy(shape, other.shape, dims * sizeof(size_t));
+//        } else {
+        std::cout << "Move Assignment" << "\n";
+        if (buffer && (flags & 0)) {
+            delete [] buffer;
+        }
+        buffer = other.buffer;
+        metalBuffer = other.metalBuffer;
+        flags = other.flags;
+        other.buffer = nullptr;
+        memcpy(shape, other.shape, dims * sizeof(size_t));
+        total_size = other.total_size;
+        
+        other.~MatrixH();
+        return *this;
+    }
+    
+    MatrixH<dims, Type>& Derivative(MatrixH<dims, Type>& result, int axis, bool loopBack) {
+        size_t stride = accumul(axis+1, dims);
+        size_t max = shape[axis] - 1;
+        int lastResolve = loopBack;
+        
+        if (!result.buffer) {
+            result.buffer = new Type[total_size];
+            result.total_size = total_size;
+            result.buildMetalBuffer();
+        }
+        else if (result.total_size != total_size) {
+            delete [] result.buffer;
+            result.buffer = new Type[total_size];
+            result.total_size = total_size;
+            result.buildMetalBuffer();
+        }
+                
+        if (!compareShapes(result.shape)) {
+            memcpy(result.shape, shape, sizeof(size_t) * dims);
+        }
+
+        
+        if (!GlobalGPUManager.DerivativeAllInit) {
+            GlobalGPUManager.initDerivativeAll();
+        }
+        
+        int type = 0;
+        
+        // for treating simd_float2 as 2 floats
+        int typeBias = 1;
+        
+        if constexpr (std::is_integral<Type>::value) {
+            if (std::is_unsigned<Type>::value) {
+                type = 2;
+            } else {
+                type = 1;
+            }
+            
+        } else if constexpr (std::is_floating_point<Type>::value) {
+            type = 0;
+        } else if constexpr (std::is_same<Type, simd_float2>::value) {
+            type = 0;
+            stride *= 2;
+            typeBias *= 2;
+        }
+        else {
+            std::cerr << "MatrixH: Type Not supported" << "\n";
+        }
+        
+        id<MTLCommandQueue> commandQueue = GlobalGPUManager.gCommandQueue;
+        id<MTLCommandBuffer> commandBuffer = [commandQueue commandBuffer];
+        id<MTLComputeCommandEncoder> commandEncoder = [commandBuffer computeCommandEncoder];
+        
+        auto _threadsPerThreadgroup = MTLSizeMake(1, 1, 1);
+        auto _dispatchExecutionSize =  MTLSizeMake(typeBias*total_size, 1, 1);
+        
+        [commandEncoder setBuffer:result.metalBuffer offset:0 atIndex:0];
+        [commandEncoder setBuffer:metalBuffer offset:0 atIndex:1];
+        [commandEncoder setBytes:&stride length:sizeof(size_t) atIndex:2];
+        [commandEncoder setBytes:&max length:sizeof(size_t) atIndex:3];
+        [commandEncoder setBytes:&lastResolve length:sizeof(int) atIndex:4];
+        
+        
+        
+        [commandEncoder setBytes:&type length:sizeof(int) atIndex:5];
+        [commandEncoder setComputePipelineState:GlobalGPUManager.DerivativeAll];
+        [commandEncoder dispatchThreads:_dispatchExecutionSize
+                  threadsPerThreadgroup:_threadsPerThreadgroup];
+        
+        [commandEncoder endEncoding];
+        [commandBuffer commit];
+        [commandBuffer waitUntilCompleted];
+        
+        return result;
+    }
+    
+    
+//    void operator=(const MatrixH<dims, Type> &other) {
+//        if (buffer && total_size == other.total_size) {
+//            memcpy(buffer, other.buffer, other.total_size * sizeof(Type));
+//            memcpy(shape, other.shape, dims * sizeof(size_t));
+////            delete [] other.buffer;
+//            
+//        } else {
+//            if (buffer) {
+//                delete [] buffer;
+//            }
+//            buffer = new Type[other.total_size];
+//            total_size = other.total_size;
+//            memcpy(buffer, other.buffer, other.total_size * sizeof(Type));
+//            memcpy(shape, other.shape, dims * sizeof(size_t));
+//        }
+//    }
+    
+};
+
+// MARK: - HAND DETECTOR AI
+static MatrixH<1, uint8_t> RED = {255, 0, 0, 255};
+static MatrixH<1, uint8_t> GREEN = {0, 255, 255, 255};
+
+class HandDetector {
+public:
+    void drawHands(MatrixH<3, uint8_t>& frame, MatrixH<3, int>& hands, bool lines) {
+        
+        for (int i= 0; i < hands.shape[0]; i++) {
+            
+            for (int j= 0; j < hands.shape[1]; j++) {
+                if (i == 0) {
+#if !TARGET_OS_IPHONE
+                    frame.drawElipse({*hands(i, j, 0), *hands(i, j, 1), 50, 50}, RED);
+#endif
+
+#if TARGET_OS_IPHONE
+                    frame.drawElipse({*hands(i, j, 0), *hands(i, j, 1), 10, 10}, RED);
+#endif
+                    
+                } else {
+#if !TARGET_OS_IPHONE
+                    frame.drawElipse({*hands(i, j, 0), *hands(i, j, 1), 50, 50}, GREEN);
+#endif
+
+#if TARGET_OS_IPHONE
+                    frame.drawElipse({*hands(i, j, 0), *hands(i, j, 1), 10, 10}, GREEN);
+#endif
+                }
+                
+            }
+            
+//            if (lines){
+//                for (int j= 0; j < 5; j++) {
+//                    for (int k= 0; k< 3; k++) {
+//                        drawLine(simd_make_int2(*hands(i, k*5 +j , 0), *hands(i, k*5 +j, 1)), simd_make_int2(*hands(i, (k+1)*5 +j, 0), *hands(i, (k+1)*5 +j, 1)), 0, GREEN);
+//                    }
+//                }
+//            }
+            
+
+        }
+    }
+    
+    void detectHands(MatrixH<3, uint8_t>& frame, MatrixH<3, int>& detections, bool all_pts) {
+        size_t obsPerFinger;
+        size_t width = frame.shape[1];
+        size_t height = frame.shape[0];
+        
+        CVPixelBufferRef pixelBuffer = frame.createPixelBufferFromMat();
+        if (!pixelBuffer) {
+            NSLog(@"Pixel buffer creation failed.");
+            return;
+        }
+        
+        if (all_pts) {obsPerFinger = 20;} else { obsPerFinger = 5;}
+        VNDetectHumanHandPoseRequest *handReq = [[VNDetectHumanHandPoseRequest alloc] initWithCompletionHandler:^(VNRequest *request, NSError *error) {
+            if (error) {
+                NSLog(@"Hand detection error: %@", error);
+                return;
+            }
+            NSArray<VNHumanHandPoseObservation *> *observations = request.results;
+            
+            
+            if (detections.total_size !=  observations.count * obsPerFinger * 2) {
+                delete [] detections.buffer;
+                detections.buffer = new int[observations.count * obsPerFinger * 2];
+                detections.shape[0] = observations.count;
+                detections.shape[1] = obsPerFinger;
+                detections.shape[2] = 2;
+                
+                detections.total_size = observations.count * obsPerFinger * 2;
+                
+            }
+            if (!detections.buffer) {
+                detections.buffer = new int[observations.count * obsPerFinger * 2];
+                detections.shape[0] = observations.count;
+                detections.shape[1] = obsPerFinger;
+                detections.shape[2] = 2;
+                
+                detections.total_size = observations.count * obsPerFinger * 2;
+            }
+            
+            
+
+            int index = 0;
+            for (VNHumanHandPoseObservation *point in observations) {
+                
+                NSError *landmarkError = nil;
+                VNRecognizedPoint *thumbTip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameThumbTip error:&landmarkError];
+                        if (landmarkError) {
+                            NSLog(@"Error retrieving thumb tip landmark: %@", landmarkError);
+                            continue;
+                        }
+                *detections(index, 0, 0) = (int)(thumbTip.location.x * width);
+                *detections(index, 0, 1) = (int)( ((1.0-thumbTip.location.y)) * height);
+                
+                
+                        // Similarly, you can retrieve other landmarks, e.g.,
+                VNRecognizedPoint *indexTip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameIndexTip error:&landmarkError];
+                        if (landmarkError) {
+                            NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                            continue;
+                        }
+                *detections(index, 1, 0) = (int)(indexTip.location.x * width);
+                *detections(index, 1, 1) = (int)( ((1.0-indexTip.location.y)) * height);
+                
+                VNRecognizedPoint *middleTip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameMiddleTip error:&landmarkError];
+                        if (landmarkError) {
+                            NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                            continue;
+                        }
+                *detections(index, 2, 0) = (int)(middleTip.location.x * width);
+                *detections(index, 2, 1) = (int)( ((1.0-middleTip.location.y)) * height);
+                
+                VNRecognizedPoint *ringTip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameRingTip error:&landmarkError];
+                        if (landmarkError) {
+                            NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                            continue;
+                        }
+                *detections(index, 3, 0) = (int)(ringTip.location.x * width);
+                *detections(index, 3, 1) = (int)( ((1.0-ringTip.location.y)) * height);
+                
+                VNRecognizedPoint *pinkyTip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameLittleTip error:&landmarkError];
+                        if (landmarkError) {
+                            NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                            continue;
+                        }
+                *detections(index, 4, 0) = (int)(pinkyTip.location.x * width);
+                *detections(index, 4, 1) = (int)( ((1.0-pinkyTip.location.y)) * height);
+                
+                
+                if (all_pts) {
+                    VNRecognizedPoint *thumbDip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameThumbIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 5, 0) = (int)(thumbDip.location.x * width);
+                    *detections(index, 5, 1) = (int)( ((1.0-thumbDip.location.y)) * height);
+                    
+                    VNRecognizedPoint *indexDip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameIndexDIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 6, 0) = (int)(indexDip.location.x * width);
+                    *detections(index, 6, 1) = (int)( ((1.0-indexDip.location.y)) * height);
+                    
+                    VNRecognizedPoint *middleDip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameMiddleDIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 7, 0) = (int)(middleDip.location.x * width);
+                    *detections(index, 7, 1) = (int)( ((1.0-middleDip.location.y)) * height);
+                    
+                    VNRecognizedPoint *ringDip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameRingDIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 8, 0) = (int)(ringDip.location.x * width);
+                    *detections(index, 8, 1) = (int)( ((1.0-ringDip.location.y)) * height);
+                    
+                    VNRecognizedPoint *pinkyDip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameLittleDIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 9, 0) = (int)(pinkyDip.location.x * width);
+                    *detections(index, 9, 1) = (int)( ((1.0-pinkyDip.location.y)) * height);
+                    
+                    VNRecognizedPoint *thumbPip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameThumbMP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 10, 0) = (int)(thumbPip.location.x * width) ;
+                    *detections(index, 10, 1) = (int)( ((1.0-thumbPip.location.y)) * height);
+                    
+                    VNRecognizedPoint *indexPip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameIndexPIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 11, 0) = (int)(indexPip.location.x * width);
+                    *detections(index, 11, 1) = (int)( ((1.0-indexPip.location.y)) * height);
+                    
+                    VNRecognizedPoint *middlePip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameMiddlePIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 12, 0) = (int)(middlePip.location.x * width);
+                    *detections(index, 12, 1) = (int)( ((1.0-middlePip.location.y)) * height);
+                    
+                    VNRecognizedPoint *ringPip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameRingPIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 13, 0) = (int)(ringPip.location.x * width);
+                    *detections(index, 13, 1) = (int)( ((1.0-ringPip.location.y)) * height);
+                    
+                    VNRecognizedPoint *pinkyPip = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameLittlePIP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 14, 0) = (int)(pinkyPip.location.x * width);
+                    *detections(index, 14, 1) = (int)( ((1.0-pinkyPip.location.y)) * height);
+                    
+                    VNRecognizedPoint *thumbMCP = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameThumbCMC error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 15, 0) = (int)(thumbMCP.location.x * width) ;
+                    *detections(index, 15, 1) = (int)( ((1.0-thumbMCP.location.y)) * height) ;
+                    
+                    VNRecognizedPoint *indexMCP = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameIndexMCP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 16, 0) = (int)(indexMCP.location.x * width) ;
+                    *detections(index, 16, 1) = (int)( ((1.0-indexMCP.location.y)) * height) ;
+                    
+                    VNRecognizedPoint *middleMCP = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameMiddleMCP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 17, 0) = (int)(middleMCP.location.x * width);
+                    *detections(index, 17, 1) = (int)( ((1.0-middleMCP.location.y)) * height);
+                    
+                    VNRecognizedPoint *ringMCP = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameRingMCP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 18, 0) = (int)(ringMCP.location.x * width);
+                    *detections(index, 18, 1) = (int)( ((1.0-ringMCP.location.y)) * height);
+                    
+                    VNRecognizedPoint *pinkyMCP = [point recognizedPointForKey:VNHumanHandPoseObservationJointNameLittleMCP error:&landmarkError];
+                            if (landmarkError) {
+                                NSLog(@"Error retrieving index tip landmark: %@", landmarkError);
+                                continue;
+                            }
+                    *detections(index, 19, 0) = (int)(pinkyMCP.location.x * width);
+                    *detections(index, 19, 1) = (int)( ((1.0-pinkyMCP.location.y)) * height);
+                }
+                index++;
+            }
+        }];
+        
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCVPixelBuffer:pixelBuffer options:@{}];
+        NSError *error = nil;
+        [handler performRequests:@[handReq] error:&error];
+        if (error) {
+            NSLog(@"Error performing face detection: %@", error);
+        }
+        
+        CVPixelBufferRelease(pixelBuffer);
+    }
+    
+    float relativeDistance(MatrixH<3, int>& detections, int hand) {
+        return simd_length(simd_make_float2(*detections(hand, 1, 0) - *detections(hand, 0, 0), *detections(hand, 1, 1) - *detections(hand, 0, 1)));
+    }
+};
+
+// MARK: - Camera
+
+#if !TARGET_OS_IPHONE
+@interface CapReader : NSObject<AVCaptureVideoDataOutputSampleBufferDelegate>
+#endif
+
+#if TARGET_OS_IPHONE
+@interface CapReader : NSObject<AVCaptureVideoDataOutputSampleBufferDelegate,AVCaptureDepthDataOutputDelegate>
+#endif
+
+{
+    @public
+    int width;
+    int height;
+    CVPixelBufferRef mGrabbedPixels;
+    CVImageBufferRef mCurrentimageBuffer;
+    AVCaptureDevice* mCaptureDevice;
+    AVCaptureSession* mCaptureSession;
+    AVCaptureDeviceInput* mCaptureDeviceInput;
+    AVCaptureVideoDataOutput* mCaptureVideoDataOutput;
+    NSCondition* mHasNewFrame;
+
+#if TARGET_OS_IPHONE
+    AVCaptureDepthDataOutput* mDepthDataOutput;
+    CVPixelBufferRef depthBuffer;
+#endif
+}
+-(id) initWithCam:(int)CamNo;
+-(void) captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection;
+
+
+#if TARGET_OS_IPHONE
+-(void) depthDataOutput:(AVCaptureDepthDataOutput *)output didOutputDepthData:(AVDepthData *)depthData timestamp:(CMTime)timestamp connection:(AVCaptureConnection *)connection;
+- (void) getDepth:(MatrixH<3, uint8_t>&) depthFrame;
+#endif
+
+-(void) read:(MatrixH<3, uint8_t>&) frame;
+-(void) stopCap;
+@end
+
+@implementation CapReader
+
+- (id)initWithCam:(int)CamNo {
+    self = [super init];
+    NSError* error = nil;
+#if !TARGET_OS_IPHONE
+    if (CamNo == 0) {
+        mCaptureDevice = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionUnspecified];
+    } else {
+        mCaptureDevice = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeExternal mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionUnspecified];
+    }
+#endif
+
+#if TARGET_OS_IPHONE
+    mCaptureDevice = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionFront];
+#endif
+    
+    mCaptureDeviceInput =  [[AVCaptureDeviceInput alloc] initWithDevice:mCaptureDevice error:&error];
+    mCaptureVideoDataOutput = [[AVCaptureVideoDataOutput alloc] init];
+    
+    dispatch_queue_t queue = dispatch_queue_create("cameraQueue", DISPATCH_QUEUE_SERIAL);
+    [mCaptureVideoDataOutput setSampleBufferDelegate:self queue:queue];
+    
+    NSMutableDictionary *pixelBufferOptionsL = [mCaptureVideoDataOutput.videoSettings mutableCopy];
+    
+    width = 0;
+    height = 0;
+    while ( true ) {
+        // auto matching
+        pixelBufferOptionsL[(id)kCVPixelBufferWidthKey]  = @(1.0*width);
+        pixelBufferOptionsL[(id)kCVPixelBufferHeightKey] = @(1.0*height);
+        mCaptureVideoDataOutput.videoSettings = pixelBufferOptionsL;
+
+        // compare matched size and my options
+        CMFormatDescriptionRef format = mCaptureDevice.activeFormat.formatDescription;
+        CMVideoDimensions deviceSize = CMVideoFormatDescriptionGetDimensions(format);
+        if ( deviceSize.width == width && deviceSize.height == height ) {
+            break;
+        }
+
+        // fit my options to matched size
+        width = deviceSize.width;
+        height = deviceSize.height;
+    }
+    
+    std::cout << "Initilizing Cam with Width: " << width << " and Height: " << height << "\n";
+    
+    OSType pixelFormat;
+    pixelFormat = kCVPixelFormatType_32BGRA;
+    
+    NSDictionary *pixelBufferOptions;
+    if (width > 0 && height > 0) {
+        pixelBufferOptions =
+            @{
+                (id)kCVPixelBufferWidthKey:  @(1.0*width),
+                (id)kCVPixelBufferHeightKey: @(1.0*height),
+                (id)kCVPixelBufferPixelFormatTypeKey: @(pixelFormat)
+            };
+    } else {
+        pixelBufferOptions =
+            @{
+                (id)kCVPixelBufferPixelFormatTypeKey: @(pixelFormat)
+            };
+    }
+    
+    mCaptureVideoDataOutput.videoSettings = pixelBufferOptions;
+    mCaptureVideoDataOutput.alwaysDiscardsLateVideoFrames = YES;
+    
+    mCaptureSession = [[AVCaptureSession alloc] init];
+    mCaptureSession.sessionPreset = AVCaptureSessionPresetMedium;
+    [mCaptureSession addInput: mCaptureDeviceInput];
+    [mCaptureSession addOutput: mCaptureVideoDataOutput];
+    
+#if TARGET_OS_IPHONE
+    
+    mDepthDataOutput = [[AVCaptureDepthDataOutput alloc] init];
+//    dispatch_queue_t depthQueue = dispatch_queue_create("depthQueue", DISPATCH_QUEUE_SERIAL);
+    [mDepthDataOutput setDelegate:self callbackQueue:queue];
+    // Optional: Configure depth data output settings, for example:
+    mDepthDataOutput.alwaysDiscardsLateDepthData = YES;
+
+    
+
+    if ([mCaptureSession canAddOutput:mDepthDataOutput]) {
+        [mCaptureSession addOutput:mDepthDataOutput];
+        
+        AVCaptureConnection *depthConnection = [mDepthDataOutput connectionWithMediaType:AVMediaTypeDepthData];
+        depthConnection.enabled = true;
+//        depthConnection.depthDataDeliveryEnabled = YES;
+        if (depthConnection) {
+            NSLog(@"%@", depthConnection);
+        }
+    }
+#endif
+    [mCaptureSession startRunning];
+    mHasNewFrame =  [[NSCondition alloc] init];
+    return self;
+}
+
+-(void) captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection {
+    
+    (void)output;
+    (void)sampleBuffer;
+    (void)connection;
+
+    CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+    CVBufferRetain(imageBuffer);
+    [mHasNewFrame lock];
+    CVBufferRelease(mCurrentimageBuffer);
+    mCurrentimageBuffer = imageBuffer;
+    [mHasNewFrame broadcast];
+    [mHasNewFrame unlock];
+}
+
+#if TARGET_OS_IPHONE
+
+- (void) depthDataOutput:(AVCaptureDepthDataOutput *)output didOutputDepthData:(AVDepthData *)depthData timestamp:(CMTime)timestamp connection:(AVCaptureConnection *)connection {
+    // Process depthData here.
+    // For example, you can convert the depth data to a CVPixelBuffer:
+    CVPixelBufferRef depthBufferLocal = [depthData depthDataMap];
+    std::cout << "Sptth:" << ([depthData depthDataType] == kCVPixelFormatType_DepthFloat32) << "\n";
+    NSLog(@"%b", [depthData depthDataType] == kCVPixelFormatType_DepthFloat32);
+    CVBufferRetain(depthBufferLocal);
+    
+    // Synchronize with your own processing (e.g., copying data)
+    [mHasNewFrame lock];
+    CVBufferRelease(depthBuffer);
+    depthBuffer = depthBufferLocal;
+    // Process depthBuffer as needed...
+    [mHasNewFrame broadcast];
+    [mHasNewFrame unlock];
+}
+
+- (void) getDepth:(MatrixH<3, uint8_t>&) depthFrame {
+    
+}
+#endif
+
+- (void) read:(MatrixH<3, uint8_t>&) frame {
+    [mHasNewFrame lock];
+    
+    if (mGrabbedPixels) {
+        CVBufferRelease(mGrabbedPixels);
+    }
+    if ([mHasNewFrame waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]]) {
+        mGrabbedPixels = CVBufferRetain(mCurrentimageBuffer);
+    }
+//    
+    [mHasNewFrame unlock];
+    
+
+    if (! mGrabbedPixels ) {return;}
+    CVPixelBufferLockBaseAddress(mGrabbedPixels, 0);
+    uint8_t *baseaddress = reinterpret_cast<uint8_t*>(CVPixelBufferGetBaseAddress(mGrabbedPixels));
+    size_t rowBytes = CVPixelBufferGetBytesPerRow(mGrabbedPixels);
+    OSType pixelFormat = CVPixelBufferGetPixelFormatType(mGrabbedPixels);
+    size_t height =  CVPixelBufferGetHeight(mGrabbedPixels);
+    size_t width = CVPixelBufferGetWidth(mGrabbedPixels);
+    
+    bool res = false;
+    if (rowBytes != 0 && (pixelFormat == kCVPixelFormatType_32BGRA || pixelFormat == kCVPixelFormatType_422YpCbCr8)) {
+        
+        if (frame.buffer && frame.shape[0] == height && frame.shape[1] == width && frame.shape[2] == 4) {
+            frame.total_size = width * height * 4;
+            memcpy(frame.buffer, baseaddress, frame.total_size);
+        } else {
+            frame.shape[0] =  height; frame.shape[1] =  width; frame.shape[2] =  4;
+            frame.total_size = width * height * 4;
+            frame.buffer = new uint8_t[frame.total_size];
+            frame.buildMetalBuffer();
+            memcpy(frame.buffer, baseaddress, frame.total_size);
+        }
+        res = true;
+               
+    } else {
+        fprintf(stderr, "MatrixH: rowBytes == 0 or unknown pixel format 0x%08X\n", pixelFormat);
+    }
+
+    CVPixelBufferUnlockBaseAddress(mGrabbedPixels, 0);
+    CVBufferRelease(mGrabbedPixels);
+    
+    mGrabbedPixels = NULL;
+}
+
+-(void) stopCap {
+    [mCaptureSession stopRunning];
+}
+
+@end
+
+// Mic Capture
+
+#if !TARGET_OS_IPHONE
+@interface MicReader : NSObject<AVCaptureAudioDataOutputSampleBufferDelegate>
+#endif
+{
+    @public
+    /// The number of samples per frame — the height of the spectrogram.
+    int sampleCount;
+    
+    /// The number of displayed buffers — the width of the spectrogram.
+    int bufferCount;
+    
+    /// Determines the overlap between frames.
+    int hopCount;
+    
+    AudioBufferList mBufferList;
+    CMBlockBufferRef mBlockBuffer;
+    AVCaptureDevice* mCaptureDevice;
+    AVCaptureSession* mCaptureSession;
+    AVCaptureDeviceInput* mCaptureDeviceInput;
+    AVCaptureAudioDataOutput* mCaptureAudioDataOutput;
+    NSCondition* mHasNewFrame;
+    dispatch_queue_t SessionQueue;
+    dispatch_queue_t CaptureQueue;
+    
+    // Ring buffer for audio data
+    int16_t* audioRingBuffer;
+    int ringBufferSize;
+    int writeIndex;
+    int readIndex;
+    BOOL hasNewData;
+
+#if TARGET_OS_IPHONE
+    AVCaptureDepthDataOutput* mDepthDataOutput;
+    CVPixelBufferRef depthBuffer;
+#endif
+}
+-(id) initWithMic:(int)CamNo;
+-(void) configureSession;
+-(void) captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection;
+-(void) read:(MatrixH<1, int16_t>&) frame;
+-(void) stopMic;
+-(void) dealloc;
+@end
+
+@implementation MicReader
+
+- (id)initWithMic:(int)CamNo {
+    self = [super init];
+    if (!self) return nil;
+    
+    /// The number of samples per frame — the height of the spectrogram.
+    sampleCount = 1024;
+    
+    /// The number of displayed buffers — the width of the spectrogram.
+    bufferCount = 768;
+    
+    /// Determines the overlap between frames.
+    hopCount = 512;
+    
+    // Initialize ring buffer
+    ringBufferSize = sampleCount * 4; // 4x buffer size for safety
+    audioRingBuffer = (int16_t*)calloc(ringBufferSize, sizeof(int16_t));
+    writeIndex = 0;
+    readIndex = 0;
+    hasNewData = NO;
+    
+    // Initialize block buffer reference
+    mBlockBuffer = NULL;
+    
+    // Initialize AudioBufferList
+    memset(&mBufferList, 0, sizeof(AudioBufferList));
+    
+    // Create dispatch queues
+    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL,
+        QOS_CLASS_USER_INITIATED,
+        0
+    );
+    attr = dispatch_queue_attr_make_with_autorelease_frequency(
+        attr,
+        DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM
+    );
+    CaptureQueue = dispatch_queue_create("captureQueue", attr);
+    
+    attr = dispatch_queue_attr_make_with_autorelease_frequency(
+        DISPATCH_QUEUE_SERIAL,
+        DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM
+    );
+    SessionQueue = dispatch_queue_create("SessionQueue", attr);
+    
+    mHasNewFrame = [[NSCondition alloc] init];
+    
+    // Configure session first
+    [self configureSession];
+    
+    return self;
+}
+
+-(void) configureSession {
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    
+    switch (status) {
+        case AVAuthorizationStatusAuthorized: {
+            [self setupCaptureSession];
+            break;
+        }
+        case AVAuthorizationStatusNotDetermined: {
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+                if (!granted) {
+                    std::cerr << "App requires microphone access.\n";
+                } else {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self setupCaptureSession];
+                    });
+                }
+            }];
+            return;
+        }
+        default:
+            std::cerr << "App requires microphone access.\n";
+            break;
+    }
+}
+
+-(void) setupCaptureSession {
+    NSError* error = nil;
+    
+    // Get the default microphone
+    mCaptureDevice = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+    if (!mCaptureDevice) {
+        std::cerr << "No microphone device found.\n";
+        return;
+    }
+    
+    // Create device input
+    mCaptureDeviceInput = [[AVCaptureDeviceInput alloc] initWithDevice:mCaptureDevice error:&error];
+    if (!mCaptureDeviceInput || error) {
+        std::cerr << "Failed to create device input: " << error.localizedDescription.UTF8String << "\n";
+        return;
+    }
+    
+    // Create audio data output
+    mCaptureAudioDataOutput = [[AVCaptureAudioDataOutput alloc] init];
+    
+    // Configure audio settings - CRITICAL: Set sample rate
+    NSDictionary* audioSettings = @{
+        AVFormatIDKey: @(kAudioFormatLinearPCM),
+        AVLinearPCMIsFloatKey: @(NO),
+        AVLinearPCMBitDepthKey: @(16),
+        AVNumberOfChannelsKey: @(1),
+        AVSampleRateKey: @(44100.0) // IMPORTANT: Set sample rate
+    };
+    
+    mCaptureAudioDataOutput.audioSettings = audioSettings;
+    [mCaptureAudioDataOutput setSampleBufferDelegate:self queue:CaptureQueue];
+    
+    // Create and configure session
+    mCaptureSession = [[AVCaptureSession alloc] init];
+    [mCaptureSession beginConfiguration];
+    
+    if ([mCaptureSession canAddInput:mCaptureDeviceInput]) {
+        [mCaptureSession addInput:mCaptureDeviceInput];
+    } else {
+        std::cerr << "Cannot add audio input to session.\n";
+        [mCaptureSession commitConfiguration];
+        return;
+    }
+    
+    if ([mCaptureSession canAddOutput:mCaptureAudioDataOutput]) {
+        [mCaptureSession addOutput:mCaptureAudioDataOutput];
+    } else {
+        std::cerr << "Cannot add audio output to session.\n";
+        [mCaptureSession commitConfiguration];
+        return;
+    }
+    
+    [mCaptureSession commitConfiguration];
+    [mCaptureSession startRunning];
+    
+    std::cout << "Initialized Mic with sample buffer: " << sampleCount << " and Buffer Count: " << bufferCount << "\n";
+}
+
+-(void) captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer fromConnection:(AVCaptureConnection *)connection {
+    
+    if (!sampleBuffer) return;
+    
+    [mHasNewFrame lock];
+    
+    // Clean up previous block buffer
+    if (mBlockBuffer) {
+        CFRelease(mBlockBuffer);
+        mBlockBuffer = NULL;
+    }
+    
+    // Get audio buffer list
+    OSStatus status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+        sampleBuffer,
+        NULL,
+        &mBufferList,
+        sizeof(mBufferList),
+        NULL,
+        NULL,
+        kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+        &mBlockBuffer
+    );
+    
+    if (status != noErr) {
+        NSLog(@"AudioBufferList retrieval failed: %d", (int)status);
+        [mHasNewFrame unlock];
+        return;
+    }
+    
+    // Copy data to ring buffer
+    if (mBufferList.mNumberBuffers > 0) {
+        AudioBuffer* audioBuffer = &mBufferList.mBuffers[0];
+        int16_t* audioData = (int16_t*)audioBuffer->mData;
+        int numSamples = audioBuffer->mDataByteSize / sizeof(int16_t);
+        
+        for (int i = 0; i < numSamples; i++) {
+            audioRingBuffer[writeIndex] = audioData[i];
+            writeIndex = (writeIndex + 1) % ringBufferSize;
+        }
+        
+        hasNewData = YES;
+    }
+    
+    [mHasNewFrame broadcast];
+    [mHasNewFrame unlock];
+}
+
+- (void) read:(MatrixH<1, int16_t>&) frame {
+    [mHasNewFrame lock];
+    
+    // Wait for new data with timeout
+    if (!hasNewData) {
+        [mHasNewFrame waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    }
+    
+    if (hasNewData) {
+        // Calculate available samples
+        int availableSamples = (writeIndex - readIndex + ringBufferSize) % ringBufferSize;
+        int samplesToRead = MIN(availableSamples, sampleCount);
+        
+        if (samplesToRead > 0) {
+            // Resize frame buffer if needed
+            if (!frame.buffer || frame.shape[0] != samplesToRead) {
+                if (frame.buffer) {
+                    delete[] frame.buffer;
+                }
+                frame.shape[0] = samplesToRead;
+                frame.total_size = samplesToRead;
+                frame.buffer = new int16_t[frame.total_size];
+                frame.buildMetalBuffer();
+            }
+            
+            // Copy data from ring buffer
+            for (int i = 0; i < samplesToRead; i++) {
+                frame.buffer[i] = audioRingBuffer[readIndex];
+                readIndex = (readIndex + 1) % ringBufferSize;
+            }
+            
+            // Update hasNewData flag
+            hasNewData = ((writeIndex - readIndex + ringBufferSize) % ringBufferSize) > 0;
+        }
+    }
+    
+    [mHasNewFrame unlock];
+}
+
+-(void) stopMic {
+    if (mCaptureSession && [mCaptureSession isRunning]) {
+        [mCaptureSession stopRunning];
+    }
+}
+
+-(void) dealloc {
+    [self stopMic];
+    
+    if (mBlockBuffer) {
+        CFRelease(mBlockBuffer);
+        mBlockBuffer = NULL;
+    }
+    
+    if (audioRingBuffer) {
+        free(audioRingBuffer);
+        audioRingBuffer = NULL;
+    }
+    
+    if (CaptureQueue) {
+        CaptureQueue = nil;
+    }
+    
+    if (SessionQueue) {
+        SessionQueue = nil;
+    }
+}
+@end
+
+struct Vertex3D {
+    simd_float3 position;
+    simd_float4 colour;
+    simd_float2 textureCoordinates;
+    simd_float3 normal = {0.0, 0.0, 1.0};
+};
+
+struct Point3D {
+    simd_float3 position;
+    simd_float4 colour;
+};
+
+class PointCloud {
+public:
+    MatrixH<1, Point3D> points;
+    id<MTLBuffer> pointsBuffer = nil;
+    
+    simd_float3 position= {0.0, 0.0, 0.0};
+    simd_float3 scale = {1.0, 1.0, 1.0};
+    simd_float3 rotation = {0.0, 0.0, 0.0};
+    
+    bool update = true;
+    
+    
+    static PointCloud fromGrid(size_t rows, size_t cols, simd_float4 colour, simd_float3 start, simd_float3 end) {
+        PointCloud output(rows * cols);
+        simd_float3 diff = end - start;
+        diff.x /= cols;
+        diff.y /= rows;
+        diff.z /= rows * cols;
+        for ( int i = 0; i < rows; i++) {
+            for (int j=0; j < cols; j++) {
+                output.points.buffer[i * cols + j] = {{start.x + j * diff.x, start.y + i * diff.y, start.z + (i * j) * diff.z}, colour};
+            }
+        }
+        return output;
+    }
+    
+    static PointCloud fromImage(simd_float3 start, simd_float3 end) {
+        MatrixH<3, uint8_t> img = MatrixH<3, uint8_t>::fromImage(true);
+        size_t rows =img.shape[0];
+        size_t cols = img.shape[1];
+        PointCloud output(img.shape[0] * img.shape[1]);
+        simd_float3 diff = end - start;
+        diff.x /= cols;
+        diff.y /= rows;
+        diff.z /= rows * cols;
+        for ( int i = 0; i < rows; i++) {
+            for (int j=0; j < cols; j++) {
+                output.points.buffer[i * cols + j] = {{start.x + j * diff.x, start.y + i * diff.y, start.z + (i * j) * diff.z}, img.toSimdFloat4(i, j) / 255};
+            }
+        }
+        return output;
+    }
+    
+//    static PointCloud fromModel(simd_float3 start, simd_float3 end) {
+//
+//        return output;
+//    }
+    
+    void buildBuffers(id<MTLDevice> metalDevice) {
+        if (!pointsBuffer || update) {
+            pointsBuffer = [metalDevice newBufferWithLength: points.total_size * sizeof(Point3D) options:MTLResourceStorageModeShared];
+            memcpy([pointsBuffer contents], points.buffer, points.total_size*sizeof(Point3D));
+            
+            std::cout << "buffer built" << "\n";
+        }
+        update = false;
+    }
+};
+
+class ObjMesh {
+public:
+    MDLMesh* modelIOMesh = nil;
+    MTKMesh* metalMesh = nil;
+    id<MTLTexture> texture = nil;
+    NSMutableArray<id<MTLTexture>> *textures = [NSMutableArray array];
+    
+    ObjMesh(id<MTLDevice> device, MTKMeshBufferAllocator* allocator, NSString* filename ) {
+//        NSURL* meshURL = [[NSURL alloc] initWithString:filename];
+        
+        NSURL* meshURL = [[NSBundle mainBundle] URLForResource:@"11_7_2024"
+                                          withExtension:@"usdz"];
+        NSError* error = nil;
+        
+        MTLVertexDescriptor* mtlVertexDescriptor = [[MTLVertexDescriptor alloc] init ];
+        // Store position in attribute[0]
+        mtlVertexDescriptor.attributes[0].format = MTLVertexFormatFloat3;
+        mtlVertexDescriptor.attributes[0].offset = 0;
+        mtlVertexDescriptor.attributes[0].bufferIndex = 0;
+
+        // Store texture coordinates in attribute[1]
+        mtlVertexDescriptor.attributes[1].format = MTLVertexFormatFloat4;
+        mtlVertexDescriptor.attributes[1].offset = sizeof(simd_float3);
+        mtlVertexDescriptor.attributes[1].bufferIndex = 0;
+
+        
+        mtlVertexDescriptor.attributes[2].format = MTLVertexFormatFloat2;
+        mtlVertexDescriptor.attributes[2].offset = sizeof(simd_float3) + sizeof(simd_float4);
+        mtlVertexDescriptor.attributes[2].bufferIndex = 0;
+        
+        mtlVertexDescriptor.attributes[3].format = MTLVertexFormatFloat3;
+        mtlVertexDescriptor.attributes[3].offset = sizeof(simd_float3) + sizeof(simd_float4) + sizeof(simd_float2);
+        mtlVertexDescriptor.attributes[3].bufferIndex = 0;
+        
+        // Set stride to twice the bytes per float2.
+        mtlVertexDescriptor.layouts[0].stride = sizeof(Vertex3D);
+        mtlVertexDescriptor.layouts[0].stepRate = 1;
+        mtlVertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+        
+        
+        
+        MDLVertexDescriptor* MeshDescriptor = MTKModelIOVertexDescriptorFromMetal(mtlVertexDescriptor);
+        
+        MeshDescriptor.attributes[0].name = MDLVertexAttributePosition;
+        MeshDescriptor.attributes[1].name = @"primvars:displayColor";
+        MeshDescriptor.attributes[2].name = MDLVertexAttributeTextureCoordinate;
+        MeshDescriptor.attributes[3].name = MDLVertexAttributeNormal;
+        
+        auto asset = [[MDLAsset alloc] initWithURL:meshURL vertexDescriptor:MeshDescriptor bufferAllocator:allocator];
+        modelIOMesh = (MDLMesh*)[asset childObjectsOfClass:MDLMesh.class].firstObject;
+        [modelIOMesh addNormalsWithAttributeNamed:MDLVertexAttributeNormal creaseThreshold:0.0f];
+        metalMesh = [[MTKMesh alloc] initWithMesh:modelIOMesh device:device error:&error];
+        
+//        NSArray<NSString*> *tryNames = @[@"displayColor", @"primvars:displayColor"];
+//        MDLVertexAttributeData *colorData = nil;
+//
+//        for (NSString *name in tryNames) {
+//            colorData = [modelIOMesh vertexAttributeDataForAttributeNamed:name];
+//            if (colorData) break;
+//        }
+//
+//        if (colorData) {
+//            // colorData.dataStart is a pointer to float4 colors
+//            vector_float4 *colors = (vector_float4 *)colorData.dataStart;
+//            size_t count = modelIOMesh.vertexCount;
+//            for (size_t i = 0; i < count; i++) {
+//                // e.g. stash into your own Vertex struct:
+////                myVertices[i].color = colors[i];
+//                std::cout << colors[i].x << " "<< colors[i].y << " " << colors[i].z << "\n";
+//            }
+//        } else {
+//            NSLog(@"⚠️ No displayColor primvar found on the mesh.");
+//        }
+        
+        NSUInteger count = 0;
+        MDLVertexAttributeData *colorData =
+        [modelIOMesh vertexAttributeDataForAttributeNamed:@"displayColor"
+        ];
+        if (!colorData) {
+          NSLog(@"⚠️ No displayColor primvar found");
+        } else {
+          // 2) Read out real 0…1 colour values
+          vector_float3 *colors = (vector_float3 *)colorData.dataStart;
+          for (NSUInteger i = 0; i < count; i++) {
+            vector_float3 c = colors[i];
+              std::cout << colors[i].x << " "<< colors[i].y << " " << colors[i].z << "\n";
+            // c.x, c.y, c.z are now your R/G/B in [0,1]
+          }
+        }
+        
+        MTKTextureLoader* textureLoader = [[MTKTextureLoader alloc] initWithDevice:device];
+        [asset loadTextures];
+        
+        
+        
+        for (MDLObject *object in asset) {
+                if (![object isKindOfClass:[MDLMesh class]]) continue;
+
+                MDLMesh *mesh = (MDLMesh *)object;
+
+                for (MDLSubmesh *submesh in mesh.submeshes) {
+                    MDLMaterial *material = submesh.material;
+                    if (!material) continue;
+
+                    MDLMaterialProperty *diffuse = [material propertyWithSemantic:MDLMaterialSemanticBaseColor];
+                    if (diffuse.type == MDLMaterialPropertyTypeString) {
+                        // Get texture file path
+                        NSString *textureFileName = diffuse.stringValue;
+                        NSURL *textureURL = [meshURL URLByAppendingPathComponent:textureFileName];
+
+                        // Load it into a Metal texture
+                        MTKTextureLoader *textureLoader = [[MTKTextureLoader alloc] initWithDevice:device];
+                        NSError *error = nil;
+                        NSDictionary *options = @{
+                            MTKTextureLoaderOptionSRGB : @NO
+                        };
+
+                        texture = [textureLoader newTextureWithContentsOfURL:textureURL
+                                                                                     options:options
+                                                                                       error:&error];
+                        if (error) {
+                            NSLog(@"Error loading texture: %@", error.localizedDescription);
+                        } else {
+                            break;// Return first diffuse texture found
+                        }
+                    }
+                }
+            }
+        NSDictionary *options = @{
+            MTKTextureLoaderOptionSRGB : @NO
+        };
+        texture = [textureLoader newTextureWithContentsOfURL:[[NSBundle mainBundle] URLForResource:@"Texture_4_ffffff"
+                                                                                     withExtension:@"png"]
+                                                                     options:options
+                                                                       error:&error];
+        if (meshURL) {
+            NSLog(@"NotNull %@", metalMesh);
+        }
+        
+    }
+    
+};
+
+
+
+template<typename T>
+class Shape {
+public:
+    Vertex3D* Verticies = nil;
+    int vertexCount;
+    
+    T* indices = nil;
+    int indexCount;
+    
+    id<MTLBuffer> vertexBuffer = nil;
+    id<MTLBuffer> indexBuffer = nil;
+    id<MTLTexture> texture = nil;
+    
+    simd_float3 position= {0.0, 0.0, 0.0};
+    simd_float3 scale = {1.0, 1.0, 1.0};
+    simd_float3 rotation = {0.0, 0.0, 0.0};
+    
+    bool update = true;
+    bool textured = false;
+    bool dragable = false;
+    
+    MTLPrimitiveType drawType = MTLPrimitiveTypeTriangle;
+    
+    std::vector<std::function<void(simd_float3)>> transformChangeCallbacks;
+    
+    Shape(Vertex3D* Verticies, int vertexCount, T* indices, int indexCount){
+        this->Verticies = Verticies;
+        this->vertexCount = vertexCount;
+        this->indices = indices;
+        
+        for (int i = 0; i < indexCount; i++) {
+            std::cout << (int)indices[i] << " ";
+        }
+        this->indexCount = indexCount;
+    }
+    void buildBuffers(id<MTLDevice> metalDevice) {
+        if (!vertexBuffer || !indexBuffer || update) {
+            
+//            vertexBuffer = [metalDevice newBufferWithLength:vertexCount * sizeof(Vertex3D) options:MTLResourceStorageModeShared];
+//            memcpy([vertexBuffer contents], Verticies, vertexCount*sizeof(Vertex3D));
+            vertexBuffer = [metalDevice newBufferWithBytesNoCopy:Verticies length:vertexCount * sizeof(Vertex3D)  options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+            }];
+            
+            indexBuffer = [metalDevice newBufferWithBytesNoCopy:indices length:indexCount * sizeof(T)  options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+            }];
+            
+//            indexBuffer = [metalDevice newBufferWithLength:indexCount * sizeof(T) options:MTLResourceStorageModeShared];
+//            
+//            memcpy([indexBuffer contents], indices, indexCount*sizeof(T));
+            std::cout << "buffer built" << "\n";
+        }
+        update = false;
+    }
+    void printV() {
+        for (int i = 0; i < vertexCount; i++) {
+            std::cout << Verticies[i].position << " ";
+        }
+        std::cout << " \n";
+    }
+    void printI() {
+        for (int i = 0; i < indexCount; i++) {
+            std::cout << indices[i] << " ";
+        }
+        std::cout << " \n";
+    }
+    
+    bool intersectRay(simd_float4 m, simd_float4 b, simd_float4x4& cam, simd_float4& intersectionPoint, bool InCamSpace) {
+        simd_float4x4 transform = Transformer();
+        if (drawType == MTLPrimitiveTypeTriangle) {
+            // Method 1 Check for every triangle by passing a ray with b = {cursorX, cursorY, 0, 1}
+            // loop through verticies make triangle and multiply them with cam to get their view splace coords then take only the x and y component and then see if b lies in the triangle
+            for (int i = 0; i < indexCount; i += 3) {
+                
+                simd_float4 v1 = simd_mul(simd_mul(cam, transform), simd_make_float4(Verticies[ indices[i] ].position, 1.0));
+                simd_float4 v2 = simd_mul(simd_mul(cam, transform), simd_make_float4(Verticies[ indices[i+1] ].position, 1.0));
+                simd_float4 v3 = simd_mul(simd_mul(cam, transform), simd_make_float4(Verticies[ indices[i+2] ].position, 1.0));
+                
+                float w1 = v1.w;
+                float w2 = v2.w;
+                float w3 = v3.w;
+                
+                v1 = v1 / v1.w;
+                v2 = v2 / v2.w;
+                v3 = v3 / v3.w;
+                
+                //  shift b to origin
+                simd_float2 t1 = ( v1 - b).xy;
+                simd_float2 t2 = ( v2 - b).xy;
+                simd_float2 t3 = ( v3 - b).xy;
+                
+                // check if origin lies in the triangle by taking crossproduct as crossproduct will have same sign as origin is always on same side for all three edges
+                float e1 = simd_determinant(simd_matrix_from_rows(t2-t1, t1));
+                float e2 = simd_determinant(simd_matrix_from_rows(t3-t2, t2));
+                float e3 = simd_determinant(simd_matrix_from_rows(t1-t3, t3));
+                
+ 
+                
+                if ((e1 > 0 && e2 > 0 && e3 > 0) || (e1 < 0 && e2 < 0 && e3 < 0)) {
+                    simd_float2 lm = simd_mul(simd_inverse(simd_matrix((v2-v1).xy, (v3-v1).xy)), b.xy - v1.xy);
+                    if (InCamSpace) {
+                        v1 = v1 * w1;
+                        v2 = v2 * w2;
+                        v3 = v3 * w3;
+                    }
+                    intersectionPoint = (v1 + lm.x * (v2-v1) + lm.y * (v3-v1));
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    
+    void triggerCallbacks() {
+        for (auto& callback : transformChangeCallbacks) {
+            callback(position);
+        }
+    }
+    
+    simd_float4x4 Transformer() {
+        return Translation(position) * RotationX( rotation.x) * RotationY( rotation.y) * RotationZ( rotation.z) * Scale( scale );
+    }
+};
+
+class Triangle: public Shape<uint16> {
+public:
+    Vertex3D verticesL[3] = {
+        {{0,0,0}, {1,1,1,1}},
+        {{1,0,0}, {1,1,1,1}},
+        {{0,1,0}, {1,1,1, 1}}
+    };
+    uint16 indicesL[3] = {0, 1, 2};
+    Triangle(float side, MatrixH<1, float> colour): Shape<uint16>(new Vertex3D[3], 3, new uint16[3]{0, 1, 2}, 3) {  // Allocate indices dynamically
+        Verticies[0] = {{0, 0, 0}, colour.toSimdFloat4()};
+        Verticies[1] = {{side, 0, 0}, {1, 1, 1, 1}};
+        Verticies[2] = {{0, side, 0}, {1, 1, 1, 1}};
+    }
+};
+
+class Quad: public Shape<uint16> {
+public:
+    Quad(float s): Shape<uint16>(new Vertex3D[4], 4, new uint16[6], 6) {
+        Verticies[0]  = { { -s, -s, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[1]  = { { +s, -s, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {1, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[2]  = { { +s, +s, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {1, 1}, { 0.f,  0.f,  1.f } };
+        Verticies[3]  = { { -s, +s, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 1}, { 0.f,  0.f,  1.f } };
+
+        
+        uint16_t indicesC[] = {
+             0,  1,  2,  2,  3,  0, /* front */
+        };
+        memcpy(indices, indicesC, sizeof(uint16_t) * 6);
+    }
+};
+
+class Circle: public Shape<uint16> {
+public:
+    Circle(float r, int n, simd_float3 colour): Shape<uint16>(new Vertex3D[ n + 1], n + 1, new uint16[3 * n], 3 * n) {
+        Verticies[0] = {{0, 0, 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        float theta = 0;
+        float stride = 2 * M_PI / n;
+        for (int i = 0; i < n; i++) {
+            Verticies[1+i] = {{r * cos(theta), r * sin(theta), 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            theta += stride;
+        }
+        
+        for (int i = 0; i < n-1; i++) {
+            indices[3 * i + 0] = 0;
+            indices[3 * i + 1] = 1+ i;
+            indices[3 * i + 2] = 1+ i+1;
+        }
+        indices[3 * (n - 1) + 0] = 0;
+        indices[3 * (n - 1) + 1] = 1+ n-1;
+        indices[3 * (n - 1) + 2] = 1+ 0;
+    }
+};
+
+class Pipe: public Shape<uint16> {
+public:
+    Pipe(simd_float3 dir, float r, int n, simd_float3 colour): Shape<uint16>(new Vertex3D[ 2 * (n + 1) ], 2 * (n + 1), new uint16[3 * n + 6 * n + 3 * n], 3 * n + 6 * n + 3 * n) {
+        
+        simd_float3 up = {0, 1, 0};
+        simd_float3 right = simd_normalize(simd_cross(up, dir));
+        up = -simd_normalize(simd_cross(right, dir));
+        
+        Verticies[0] = {{0, 0, 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        Verticies[n+1] = {dir, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        float theta = 0;
+        float stride = 2 * M_PI / n;
+        simd_float3 resultant;
+        for (int i = 0; i < n; i++) {
+            resultant = r * right * cos(theta) + r * up * sin(theta);
+            
+            Verticies[1+i] = { resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            Verticies[1+n+1+i] = { dir + resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            theta += stride;
+        }
+        
+        uint16_t offset1 = 3 * n;
+        uint16_t offset2 = 3 * n + 6 * n;
+        for (int i = 0; i < n-1; i++) {
+            indices[3 * i + 0] = 0;
+            indices[3 * i + 1] = 1+ i;
+            indices[3 * i + 2] = 1+ i+1;
+            
+            indices[offset1 + 6 * i + 0] = 1 + i;
+            indices[offset1 + 6 * i + 1] = n + 1 + i;
+            indices[offset1 + 6 * i + 2] = n + 1 + i + 1;
+            indices[offset1 + 6 * i + 3] = n + 1 + i + 1;;
+            indices[offset1 + 6 * i + 4] = 1 + i + 1;
+            indices[offset1 + 6 * i + 5] = 1 + i;
+            
+            indices[offset2 + 3 * i + 0] = n + 0;
+            indices[offset2 + 3 * i + 1] = n + 1 + i;
+            indices[offset2 + 3 * i + 2] = n + 1 + i + 1;
+        }
+        indices[3 * (n - 1) + 0] = 0;
+        indices[3 * (n - 1) + 1] = 1+ n-1;
+        indices[3 * (n - 1) + 2] = 1+ 0;
+        
+        indices[offset1 + 6 * (n - 1) + 0] = 1 + (n - 1);
+        indices[offset1 + 6 * (n - 1) + 1] = n + 1 + (n - 1);
+        indices[offset1 + 6 * (n - 1) + 2] = n + 1;
+        indices[offset1 + 6 * (n - 1) + 3] = n + 1;
+        indices[offset1 + 6 * (n - 1) + 4] = 1;
+        indices[offset1 + 6 * (n - 1) + 5] = 1 + (n - 1);
+        
+        indices[offset2 + 3 * (n - 1) + 0] = n + 0;
+        indices[offset2 + 3 * (n - 1) + 1] = n + 1+ n-1;
+        indices[offset2 + 3 * (n - 1) + 2] = n + 1+ 0;
+    }
+    
+    static void updateBuffers(simd_float3 dir, float r, int n, simd_float3 colour, Shape<uint16>& pipe) {
+        if (2 * (n + 1) != pipe.vertexCount || 3 * n + 6 * n + 3 * n != pipe.indexCount) {
+            std::cout << "n value wrong, cannot expand buffer of already existing shape" << "\n";
+            return;
+        }
+        simd_float3 up = {0, 1, 0};
+        simd_float3 right = simd_normalize(simd_cross(up, dir));
+        up = -simd_normalize(simd_cross(right, dir));
+        
+        pipe.Verticies[0] = {{0, 0, 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        pipe.Verticies[n+1] = {dir, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        float theta = 0;
+        float stride = 2 * M_PI / n;
+        simd_float3 resultant;
+        for (int i = 0; i < n; i++) {
+            resultant = r * right * cos(theta) + r * up * sin(theta);
+            
+            pipe.Verticies[1+i] = { resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            pipe.Verticies[1+n+1+i] = { dir + resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            theta += stride;
+        }
+    }
+};
+
+class Cone: public Shape<uint16> {
+public:
+    Cone(simd_float3 dir, float r, int n, simd_float3 colour): Shape<uint16>(new Vertex3D[ (n + 1) + 1], (n + 1) + 1, new uint16[3 * n + 3 * n], 3 * n + 3 * n) {
+//        buildShape(dir, r, n, colour, Verticies, indices);
+    }
+    
+    void buildShape(simd_float3 dir, float r, int n, simd_float3 colour, Vertex3D* VertexBuffer, uint16 indexBuffer) {
+        simd_float3 up = {0, 1, 0};
+        simd_float3 right = simd_normalize(simd_cross(up, dir));
+        up = -simd_normalize(simd_cross(right, dir));
+        
+        VertexBuffer[0] = {{0, 0, 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        VertexBuffer[n+1] = {dir, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        float theta = 0;
+        float stride = 2 * M_PI / n;
+        simd_float3 resultant;
+        for (int i = 0; i < n; i++) {
+            resultant = r * right * cos(theta) + r * up * sin(theta);
+            Verticies[1+i] = { resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            theta += stride;
+        }
+        uint16_t offset1 = 3 * n;
+        uint16_t offset2 = 3 * n + 6 * n;
+        for (int i = 0; i < n-1; i++) {
+            indices[3 * i + 0] = 0;
+            indices[3 * i + 1] = 1+ i;
+            indices[3 * i + 2] = 1+ i+1;
+            
+            indices[offset1 + 3 * i + 0] = 1 + i;
+            indices[offset1 + 3 * i + 1] = n + 1;
+            indices[offset1 + 3 * i + 3] = 1 + i + 1;
+        }
+        indices[3 * (n - 1) + 0] = 0;
+        indices[3 * (n - 1) + 1] = 1+ n-1;
+        indices[3 * (n - 1) + 2] = 1+ 0;
+        
+        indices[offset1 + 3 * (n - 1) + 0] = 1 + (n - 1);
+        indices[offset1 + 3 * (n - 1) + 1] = n + 1;
+        indices[offset1 + 3 * (n - 1) + 2] = 1 + 1;
+    }
+    
+    static void updateBuffers(simd_float3 dir, float r, int n, simd_float3 colour, Shape<uint16>& cone) {
+        if ( (n + 1) + 1 != cone.vertexCount || 3 * n + 3 * n != cone.indexCount) {
+            std::cout << "n value wrong, cannot expand buffer of already existing shape" << "\n";
+            return;
+        }
+        simd_float3 up = {0, 1, 0};
+        simd_float3 right = simd_normalize(simd_cross(up, dir));
+        up = -simd_normalize(simd_cross(right, dir));
+        
+        cone.Verticies[0] = {{0, 0, 0}, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        cone.Verticies[n+1] = {dir, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+        float theta = 0;
+        float stride = 2 * M_PI / n;
+        simd_float3 resultant;
+        for (int i = 0; i < n; i++) {
+            resultant = r * right * cos(theta) + r * up * sin(theta);
+            cone.Verticies[1+i] = { resultant, simd_make_float4(colour, 1.0), {0, 0}, {0.0, 0.0, 1.0}};
+            theta += stride;
+        }
+    }
+};
+
+
+
+class Cube: public Shape<uint16> {
+public:
+    Cube(float s): Shape<uint16>(new Vertex3D[24], 24, new uint16[36], 36) {
+
+        
+        Verticies[0]  = { { -s, -s, +s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[1]  = { { +s, -s, +s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[2]  = { { +s, +s, +s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[3]  = { { -s, +s, +s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        Verticies[4]  = { { +s, -s, +s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { 1.f,  0.f,  0.f } };
+        Verticies[5]  = { { +s, -s, -s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { 1.f,  0.f,  0.f } };
+        Verticies[6]  = { { +s, +s, -s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { 1.f,  0.f,  0.f } };
+        Verticies[7]  = { { +s, +s, +s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { 1.f,  0.f,  0.f } };
+        Verticies[8]  = { { +s, -s, -s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f, -1.f } };
+        Verticies[9]  = { { -s, -s, -s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f, -1.f } };
+        Verticies[10] = { { -s, +s, -s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f, -1.f } };
+        Verticies[11] = { { +s, +s, -s },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f, -1.f } };
+        Verticies[12] = { { -s, -s, -s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { -1.f, 0.f,  0.f } };
+        Verticies[13] = { { -s, -s, +s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { -1.f, 0.f,  0.f } };
+        Verticies[14] = { { -s, +s, +s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { -1.f, 0.f,  0.f } };
+        Verticies[15] = { { -s, +s, -s },  {0.0f, 0.0f, 1.0f, 1.0}, {0, 0}, { -1.f, 0.f,  0.f } };
+        Verticies[16] = { { -s, +s, +s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  1.f,  0.f } };
+        Verticies[17] = { { +s, +s, +s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  1.f,  0.f } };
+        Verticies[18] = { { +s, +s, -s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  1.f,  0.f } };
+        Verticies[19] = { { -s, +s, -s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  1.f,  0.f } };
+        Verticies[20] = { { -s, -s, -s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f, -1.f,  0.f } };
+        Verticies[21] = { { +s, -s, -s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f, -1.f,  0.f } };
+        Verticies[22] = { { +s, -s, +s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f, -1.f,  0.f } };
+        Verticies[23] = { { -s, -s, +s },  {1.0f, 0.0f, 0.0f, 1.0}, {0, 0}, { 0.f, -1.f,  0.f } };
+        
+        uint16_t indicesC[] = {
+             0,  1,  2,  2,  3,  0, /* front */
+             4,  5,  6,  6,  7,  4, /* right */
+             8,  9, 10, 10, 11,  8, /* back */
+            12, 13, 14, 14, 15, 12, /* left */
+            16, 17, 18, 18, 19, 16, /* top */
+            20, 21, 22, 22, 23, 20, /* bottom */
+        };
+        memcpy(indices, indicesC, sizeof(uint16_t) * 36);
+//        drawType = MTL::PrimitiveTypeTriangleStrip;
+        std::cout << "Initialised";
+    }
+};
+
+
+#import <CoreText/CoreText.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <vector>
+#include <map>
+
+// Helper structure for 2D points during triangulation
+struct Point2D {
+    float x, y;
+    Point2D(float x = 0, float y = 0) : x(x), y(y) {}
+};
+
+// Helper class for triangulating text paths
+//class TextTriangulator {
+//private:
+//    std::vector<Point2D> contourPoints;
+//    std::vector<std::vector<Point2D>> holes;
+//    
+//    // Simple ear clipping triangulation
+//    bool isEar(const std::vector<Point2D>& polygon, int i) {
+//        int n = polygon.size();
+//        int prev = (i - 1 + n) % n;
+//        int next = (i + 1) % n;
+//        
+//        // Check if triangle is counter-clockwise (convex)
+//        float cross = (polygon[i].x - polygon[prev].x) * (polygon[next].y - polygon[i].y) -
+//                     (polygon[i].y - polygon[prev].y) * (polygon[next].x - polygon[i].x);
+//        
+//        if (cross <= 0) return false; // Not convex
+//        
+//        // Check if any other point is inside this triangle
+//        for (int j = 0; j < n; j++) {
+//            if (j == prev || j == i || j == next) continue;
+//            if (pointInTriangle(polygon[prev], polygon[i], polygon[next], polygon[j])) {
+//                return false;
+//            }
+//        }
+//        return true;
+//    }
+//    
+//    bool pointInTriangle(const Point2D& a, const Point2D& b, const Point2D& c, const Point2D& p) {
+//        float denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+//        if (abs(denom) < 1e-10) return false;
+//        
+//        float alpha = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / denom;
+//        float beta = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / denom;
+//        float gamma = 1.0f - alpha - beta;
+//        
+//        return alpha >= 0 && beta >= 0 && gamma >= 0;
+//    }
+//    
+//public:
+//    std::vector<Point2D> triangulate(const std::vector<Point2D>& polygon) {
+//        std::vector<Point2D> result;
+//        std::vector<Point2D> working = polygon;
+//        
+//        while (working.size() > 3) {
+//            bool foundEar = false;
+//            for (int i = 0; i < working.size(); i++) {
+//                if (isEar(working, i)) {
+//                    int prev = (i - 1 + working.size()) % working.size();
+//                    int next = (i + 1) % working.size();
+//                    
+//                    // Add triangle
+//                    result.push_back(working[prev]);
+//                    result.push_back(working[i]);
+//                    result.push_back(working[next]);
+//                    
+//                    // Remove the ear
+//                    working.erase(working.begin() + i);
+//                    foundEar = true;
+//                    break;
+//                }
+//            }
+//            if (!foundEar) break; // Prevent infinite loop
+//        }
+//        
+//        // Add final triangle
+//        if (working.size() == 3) {
+//            result.push_back(working[0]);
+//            result.push_back(working[1]);
+//            result.push_back(working[2]);
+//        }
+//        
+//        return result;
+//    }
+//};
+//
+//class Text3D : public Shape<uint16> {
+//private:
+//    NSString* text;
+//    NSString* fontName;
+//    float fontSize;
+//    float depth;
+//    simd_float4 color;
+//    
+//    // Core Text path extraction callback
+//    static void pathApplierCallback(void* info, const CGPathElement* element) {
+//        std::vector<std::vector<Point2D>>* contours = static_cast<std::vector<std::vector<Point2D>>*>(info);
+//        
+//        switch (element->type) {
+//            case kCGPathElementMoveToPoint: {
+//                contours->push_back(std::vector<Point2D>());
+//                CGPoint pt = element->points[0];
+//                contours->back().push_back(Point2D(pt.x, pt.y));
+//                break;
+//            }
+//            case kCGPathElementAddLineToPoint: {
+//                if (!contours->empty()) {
+//                    CGPoint pt = element->points[0];
+//                    contours->back().push_back(Point2D(pt.x, pt.y));
+//                }
+//                break;
+//            }
+//            case kCGPathElementAddQuadCurveToPoint: {
+//                if (!contours->empty()) {
+//                    // Approximate quadratic curve with line segments
+//                    CGPoint control = element->points[0];
+//                    CGPoint end = element->points[1];
+//                    Point2D lastPt = contours->back().back();
+//                    
+//                    // Simple approximation - add a few points along the curve
+//                    for (int i = 1; i <= 4; i++) {
+//                        float t = i / 4.0f;
+//                        float x = (1-t)*(1-t)*lastPt.x + 2*(1-t)*t*control.x + t*t*end.x;
+//                        float y = (1-t)*(1-t)*lastPt.y + 2*(1-t)*t*control.y + t*t*end.y;
+//                        contours->back().push_back(Point2D(x, y));
+//                    }
+//                }
+//                break;
+//            }
+//            case kCGPathElementAddCurveToPoint: {
+//                if (!contours->empty()) {
+//                    // Approximate cubic curve with line segments
+//                    CGPoint control1 = element->points[0];
+//                    CGPoint control2 = element->points[1];
+//                    CGPoint end = element->points[2];
+//                    Point2D lastPt = contours->back().back();
+//                    
+//                    // Simple approximation - add a few points along the curve
+//                    for (int i = 1; i <= 6; i++) {
+//                        float t = i / 6.0f;
+//                        float x = (1-t)*(1-t)*(1-t)*lastPt.x + 3*(1-t)*(1-t)*t*control1.x +
+//                                 3*(1-t)*t*t*control2.x + t*t*t*end.x;
+//                        float y = (1-t)*(1-t)*(1-t)*lastPt.y + 3*(1-t)*(1-t)*t*control1.y +
+//                                 3*(1-t)*t*t*control2.y + t*t*t*end.y;
+//                        contours->back().push_back(Point2D(x, y));
+//                    }
+//                }
+//                break;
+//            }
+//            case kCGPathElementCloseSubpath:
+//                // Close the current contour
+//                break;
+//        }
+//    }
+//    
+//    void generateTextGeometry() {
+//        // Create attributed string
+//        CFStringRef cfText = (__bridge CFStringRef)text;
+//        CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)fontName, fontSize, NULL);
+//        
+//        if (!font) {
+//            font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
+//        }
+//        
+//        // Create attributed string
+//        CFStringRef keys[] = { kCTFontAttributeName };
+//        CFTypeRef values[] = { font };
+//        CFDictionaryRef attributes = CFDictionaryCreate(kCFAllocatorDefault, (const void**)&keys,
+//                                                       (const void**)&values, 1,
+//                                                       &kCFTypeDictionaryKeyCallBacks,
+//                                                       &kCFTypeDictionaryValueCallBacks);
+//        
+//        CFAttributedStringRef attributedString = CFAttributedStringCreate(kCFAllocatorDefault, cfText, attributes);
+//        
+//        // Create line
+//        CTLineRef line = CTLineCreateWithAttributedString(attributedString);
+//        
+//        // Get glyph runs
+//        CFArrayRef runs = CTLineGetGlyphRuns(line);
+//        CFIndex runCount = CFArrayGetCount(runs);
+//        
+//        std::vector<std::vector<Point2D>> allContours;
+//        
+//        for (CFIndex runIndex = 0; runIndex < runCount; runIndex++) {
+//            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
+//            CFIndex glyphCount = CTRunGetGlyphCount(run);
+//            
+//            CGGlyph* glyphs = (CGGlyph*)malloc(sizeof(CGGlyph) * glyphCount);
+//            CGPoint* positions = (CGPoint*)malloc(sizeof(CGPoint) * glyphCount);
+//            
+//            CTRunGetGlyphs(run, CFRangeMake(0, 0), glyphs);
+//            CTRunGetPositions(run, CFRangeMake(0, 0), positions);
+//            
+//            CTFontRef runFont = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+//            
+//            for (CFIndex glyphIndex = 0; glyphIndex < glyphCount; glyphIndex++) {
+//                CGPathRef glyphPath = CTFontCreatePathForGlyph(runFont, glyphs[glyphIndex], NULL);
+//                
+//                if (glyphPath) {
+//                    // Transform path by glyph position
+//                    CGAffineTransform transform = CGAffineTransformMakeTranslation(positions[glyphIndex].x,
+//                                                                                  positions[glyphIndex].y);
+//                    CGPathRef transformedPath = CGPathCreateCopyByTransformingPath(glyphPath, &transform);
+//                    
+//                    // Extract path data
+//                    std::vector<std::vector<Point2D>> glyphContours;
+//                    CGPathApply(transformedPath, &glyphContours, pathApplierCallback);
+//                    
+//                    // Add to all contours
+//                    allContours.insert(allContours.end(), glyphContours.begin(), glyphContours.end());
+//                    
+//                    CGPathRelease(transformedPath);
+//                    CGPathRelease(glyphPath);
+//                }
+//            }
+//            
+//            free(glyphs);
+//            free(positions);
+//        }
+//        
+//        // Clean up Core Text objects
+//        CFRelease(line);
+//        CFRelease(attributedString);
+//        CFRelease(attributes);
+//        CFRelease(font);
+//        
+//        // Triangulate all contours
+//        TextTriangulator triangulator;
+//        std::vector<Point2D> allTriangles;
+//        
+//        for (const auto& contour : allContours) {
+//            if (contour.size() >= 3) {
+//                std::vector<Point2D> triangles = triangulator.triangulate(contour);
+//                allTriangles.insert(allTriangles.end(), triangles.begin(), triangles.end());
+//            }
+//        }
+//        
+//        // Generate 3D geometry
+//        generateMeshFromTriangles(allTriangles);
+//    }
+//    
+//    void generateMeshFromTriangles(const std::vector<Point2D>& triangles) {
+//        std::vector<Vertex3D> vertices;
+//        std::vector<uint16> indices;
+//        
+//        // Create front face vertices
+//        for (const auto& point : triangles) {
+//            Vertex3D vertex;
+//            vertex.position = {point.x, point.y, 0.0f};
+//            vertex.colour = color;
+//            vertices.push_back(vertex);
+//        }
+//        
+//        // Create back face vertices
+//        for (const auto& point : triangles) {
+//            Vertex3D vertex;
+//            vertex.position = {point.x, point.y, -depth};
+//            vertex.colour = color;
+//            vertices.push_back(vertex);
+//        }
+//        
+//        int frontVertexCount = triangles.size();
+//        
+//        // Front face indices
+//        for (int i = 0; i < frontVertexCount; i++) {
+//            indices.push_back(i);
+//        }
+//        
+//        // Back face indices (reversed winding)
+//        for (int i = frontVertexCount - 1; i >= 0; i--) {
+//            indices.push_back(i + frontVertexCount);
+//        }
+//        
+//        // Side faces (connecting front to back)
+//        // This is simplified - in practice you'd want to connect the outline edges
+//        std::map<std::pair<float, float>, std::vector<int>> pointToVertices;
+//        
+//        // Group vertices by their 2D position
+//        for (int i = 0; i < frontVertexCount; i++) {
+//            std::pair<float, float> key = {triangles[i].x, triangles[i].y};
+//            pointToVertices[key].push_back(i);
+//            pointToVertices[key].push_back(i + frontVertexCount);
+//        }
+//        
+//        // Allocate final arrays
+//        vertexCount = vertices.size();
+//        indexCount = indices.size();
+//        
+//        Verticies = new Vertex3D[vertexCount];
+//        this->indices = new uint16[indexCount];
+//        
+//        // Copy data
+//        for (int i = 0; i < vertexCount; i++) {
+//            Verticies[i] = vertices[i];
+//        }
+//        
+//        for (int i = 0; i < indexCount; i++) {
+//            this->indices[i] = indices[i];
+//        }
+//    }
+//    
+//public:
+//    Text3D(NSString* text, NSString* fontName, float fontSize, float depth, simd_float4 color)
+//        : Shape<uint16>(nullptr, 0, nullptr, 0), text(text), fontName(fontName),
+//          fontSize(fontSize), depth(depth), color(color) {
+//        
+//        // Generate the text geometry
+//        generateTextGeometry();
+//    }
+//    
+//    // Convenience constructor with default font
+//    Text3D(NSString* text, float fontSize, float depth, simd_float4 color)
+//        : Text3D(text, @"Helvetica", fontSize, depth, color) {
+//    }
+//    
+//    // Destructor
+//    ~Text3D() {
+//        if (Verticies) delete[] Verticies;
+//        if (indices) delete[] indices;
+//    }
+//    
+//    // Helper method to get text bounds (useful for positioning)
+//    CGRect getTextBounds() {
+//        CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)fontName, fontSize, NULL);
+//        if (!font) {
+//            font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fontSize, NULL);
+//        }
+//        
+//        CFStringRef keys[] = { kCTFontAttributeName };
+//        CFTypeRef values[] = { font };
+//        CFDictionaryRef attributes = CFDictionaryCreate(kCFAllocatorDefault, (const void**)&keys,
+//                                                       (const void**)&values, 1,
+//                                                       &kCFTypeDictionaryKeyCallBacks,
+//                                                       &kCFTypeDictionaryValueCallBacks);
+//        
+//        CFAttributedStringRef attributedString = CFAttributedStringCreate(kCFAllocatorDefault,
+//                                                                         (__bridge CFStringRef)text,
+//                                                                         attributes);
+//        
+//        CTLineRef line = CTLineCreateWithAttributedString(attributedString);
+//        CGRect bounds = CTLineGetBoundsWithOptions(line, 0);
+//        
+//        CFRelease(line);
+//        CFRelease(attributedString);
+//        CFRelease(attributes);
+//        CFRelease(font);
+//        
+//        return bounds;
+//    }
+//};
+
+
+class ConvexPolygon: public Shape<uint16> {
+public:
+    ConvexPolygon(MatrixH<1, simd_float2>& points): Shape<uint16>(new Vertex3D[points.total_size], points.total_size, new uint16[3 + 3*(points.total_size-3)], 3 + 3*(points.total_size-3)) {
+        
+        for (int i = 0; i < points.total_size; i ++) {
+            Verticies[i]  = { { points[i].x, points[i].y, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        }
+        for (int i = 0; i < points.total_size - 2; i ++) {
+            indices[3*i + 0] = 0;
+            indices[3*i + 1] = i+1;
+            indices[3*i + 2] = i+2;
+        }
+    }
+};
+
+class Line: public Shape<uint16> {
+public:
+    Line(MatrixH<1, simd_float2>& points): Shape<uint16>(new Vertex3D[2 * points.total_size], 2 * points.total_size, new uint16[6 * points.total_size], 6 * points.total_size) {
+        
+        MatrixH<1, simd_float2> derivative;
+        points.Derivative(derivative, 0, false);
+        auto derivativeInMat = (MatrixH<2, float>)derivative;
+        
+        for (int i = 0; i < points.total_size; i ++) {
+            Verticies[i]  = { { points[i].x, points[i].y, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        }
+        for (int i = 0; i < points.total_size - 2; i ++) {
+            indices[3*i + 0] = 0;
+            indices[3*i + 1] = i+1;
+            indices[3*i + 2] = i+2;
+        }
+    }
+};
+
+class Text3D: public Shape<uint16> {
+public:
+    Text3D(): Shape<uint16>(nullptr, 0, nullptr, 0) {
+        MatrixH<1, simd_float2> pts = generatePtsFromText(@"Hello World", 10,  [NSFont systemFontOfSize:14.0]);
+        indexCount = 3 + 3*(pts.total_size-3);
+        vertexCount = pts.total_size;
+        indices = new uint16[indexCount];
+        Verticies = new Vertex3D[vertexCount];
+        updateShape(pts, *this);
+    }
+    static MatrixH<1, simd_float2> generatePtsFromText(NSString* text, size_t size, NSFont* font) {
+        MatrixH<1, simd_float2> points;
+        CFStringRef cfText = (__bridge CFStringRef)text;
+        CTFontRef CTfont = (__bridge CTFontRef)font;
+        if (!CTfont) {
+            CTfont = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL);
+        }
+        
+        CFStringRef keys[] = { kCTFontAttributeName };
+        CFTypeRef values[] = { CTfont };
+        CFDictionaryRef attributes = CFDictionaryCreate(kCFAllocatorDefault, (const void**)&keys, (const void**)&values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        
+        CFAttributedStringRef attributedString = CFAttributedStringCreate(kCFAllocatorDefault, cfText, attributes);
+        
+        CTLineRef line = CTLineCreateWithAttributedString(attributedString);
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        CFIndex runCount = CFArrayGetCount(runs);
+        
+        std::vector<std::vector<simd_float2>> allContours;
+        for (CFIndex runIndex = 0; runIndex < runCount; runIndex++) {
+            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
+            CFIndex glyphCount = CTRunGetGlyphCount(run);
+            
+            CGGlyph* glyphs = (CGGlyph*)malloc(sizeof(CGGlyph) * glyphCount);
+            CGPoint* positions = (CGPoint*)malloc(sizeof(CGPoint) * glyphCount);
+        
+            
+            CTRunGetGlyphs(run, CFRangeMake(0, 0), glyphs);
+            CTRunGetPositions(run, CFRangeMake(0, 0), positions);
+            
+            points.buffer = new simd_float2[glyphCount];
+            points.total_size = glyphCount;
+            points.shape[0] = glyphCount;
+            points.buildMetalBuffer();
+            for (int i = 0; i < glyphCount; i++) {
+                *(points(i)) = simd_make_float2(positions[i].x, positions[i].y);
+            }
+            
+            CTFontRef runFont = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+            for (CFIndex glyphIndex = 0; glyphIndex < glyphCount; glyphIndex++) {
+                CGPathRef glyphPath = CTFontCreatePathForGlyph(runFont, glyphs[glyphIndex], NULL);
+                if (glyphPath) {
+                    CGAffineTransform transform = CGAffineTransformMakeTranslation(positions[glyphIndex].x, positions[glyphIndex].y);
+                    CGPathRef transformedPath = CGPathCreateCopyByTransformingPath(glyphPath, &transform);
+                    std::vector<std::vector<simd_float2>> glyphContours;
+                    CGPathApply(transformedPath, &glyphContours, pathApplierCallback);
+                    allContours.insert(allContours.end(), glyphContours.begin(), glyphContours.end());
+                }
+            }
+            
+        }
+        points.print();
+        return points;
+        
+    }
+    
+    static void pathApplierCallback(void* info, const CGPathElement* element) {
+        std::vector<std::vector<simd_float2>>* contours = static_cast<std::vector<std::vector<simd_float2>>*>(info);
+        switch (element->type) {
+            case kCGPathElementMoveToPoint: {
+                contours->push_back(std::vector<simd_float2>());
+                simd_float2 pt = simd_make_float2(element->points[0].x, element->points[0].y);
+                contours->back().push_back(pt);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    static void updateShape(const MatrixH<1, simd_float2>& points, Shape<uint16>& s) {
+        if (s.indexCount != 3 + 3*(points.total_size-3) || s.vertexCount != points.total_size) {
+            std::cerr << "index or vertex count excedes the buffer" << "\n";
+        }
+        
+        for (int i = 0; i < points.total_size; i ++) {
+            s.Verticies[i]  = { { points[i].x, points[i].y, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        }
+        std::vector<uint16> index(points.total_size);
+        for (int i = 0; i < points.total_size; i++) {
+            index[i] = i;
+        }
+        bool orientation;
+        int lastAppendCound = 0;
+        while (index.size() > 2) {
+            for (int i = 0; i < index.size(); i++) {
+                int i0 = ring(i - 1, index.size());
+                int i1 = ring(i, index.size());
+                int i2 = ring(i + 1, index.size());
+                
+                simd_float2 e1 = points[index[i1]] - points[index[i0]];
+                simd_float2 e2 = points[index[i2]] - points[index[i0]];
+                CosOfVec(e1, e2, orientation);
+                
+                if (orientation == 0 || index.size() == 3) {
+                    s.indices[lastAppendCound + 0] = index[i0];
+                    s.indices[lastAppendCound + 1] = index[i1];
+                    s.indices[lastAppendCound + 2] = index[i2];
+                    lastAppendCound += 3;
+                    index.erase(index.begin() + i1);
+                    break;
+                }
+                
+            }
+        }
+    }
+};
+
+//class ConcavePolygon: public Shape<uint16> {
+//public:
+//    ConcavePolygon(MatrixH<1, simd_float2>& points): Shape<uint16>(new Vertex3D[points.total_size], points.total_size, new uint16[3 + 3*(points.total_size-3)], 3 + 3*(points.total_size-3)) {
+//        
+//        for (int i = 0; i < points.total_size; i ++) {
+//            Verticies[i]  = { { points[i].x, points[i].y, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+//        }
+//        MatrixH<1, simd_float2> edgeVec;
+//        points.Derivative(edgeVec, 0, true);
+//        
+//        std::vector<int> indexOfConcavity = {};
+//        for (int i = 0; i < points.total_size; i++) {
+//            float Angle = simd_dot(points[i], points[i+1]) / (simd_length(points[i]) * simd_length(points[i+1]));
+//            if ( M_PI < Angle ) {
+//                indexOfConcavity.push_back(i);
+//            }
+//        }
+//        
+//        std::vector<MatrixH<1, simd_float2>> Convexes(indexOfConcavity.size());
+//        
+//        float currentRec = 1000000000000.0;
+//        int currentRecIndex = 0;
+//        
+//        std::vector<simd_int2> newEdges(indexOfConcavity.size());
+//        
+//        for (int i = 0; i < indexOfConcavity.size(); i++) {
+//            for (int j = 0; j < points.total_size; j ++) {
+//                if (j == points.total_size) {
+//                    if (j == i || j == 0 || j == i-1) {
+//                        if (simd_length(points[i] - points[j]) < currentRec) {
+//                            currentRec = simd_length(points[i] - points[j]);
+//                            currentRecIndex = j;
+//                        }
+//                    }
+//                } else if (j > 0 ) {
+//                    if (j == i || j == i+1 || j == i-1) {
+//                        if (simd_length(points[i] - points[j]) < currentRec) {
+//                            currentRec = simd_length(points[i] - points[j]);
+//                            currentRecIndex = j;
+//                        }
+//                    }
+//                } else if (j == 0) {
+//                    if (j == i || j == i+1 || j == points.total_size) {
+//                        if (simd_length(points[i] - points[j]) < currentRec) {
+//                            currentRec = simd_length(points[i] - points[j]);
+//                            currentRecIndex = j;
+//                        }
+//                    }
+//                }
+//            }
+//            newEdges.push_back(simd_make_int2(i, currentRecIndex));
+//            currentRec = 1000000000000.0;
+//            
+//            // there will be doubles in it i --> j , j --> i
+//        }
+//        
+//        for (int i = 0; i < points.total_size - 2; i ++) {
+//            indices[3*i + 0] = 0;
+//            indices[3*i + 1] = i+1;
+//            indices[3*i + 2] = i+2;
+//        }
+//    }
+//};
+
+class ConcavePolygon: public Shape<uint16> {
+public:
+    ConcavePolygon(MatrixH<1, simd_float2>& points): Shape<uint16>(new Vertex3D[points.total_size], points.total_size, new uint16[3 + 3*(points.total_size-3)], 3 + 3*(points.total_size-3)) {
+        updateShape(points, *this);
+    }
+    
+    static void updateShape(const MatrixH<1, simd_float2>& points, Shape<uint16>& s) {
+        if (s.indexCount != 3 + 3*(points.total_size-3) || s.vertexCount != points.total_size) {
+            std::cerr << "index or vertex count excedes the buffer" << "\n";
+        }
+        
+        for (int i = 0; i < points.total_size; i ++) {
+            s.Verticies[i]  = { { points[i].x, points[i].y, 0 },  {0.0f, 1.0f, 0.0f, 1.0}, {0, 0}, { 0.f,  0.f,  1.f } };
+        }
+        std::vector<uint16> index(points.total_size);
+        for (int i = 0; i < points.total_size; i++) {
+            index[i] = i;
+        }
+        bool orientation;
+        int lastAppendCound = 0;
+        while (index.size() > 2) {
+            for (int i = 0; i < index.size(); i++) {
+                int i0 = ring(i - 1, index.size());
+                int i1 = ring(i, index.size());
+                int i2 = ring(i + 1, index.size());
+                
+                simd_float2 e1 = points[index[i1]] - points[index[i0]];
+                simd_float2 e2 = points[index[i2]] - points[index[i0]];
+                CosOfVec(e1, e2, orientation);
+                
+                if (orientation == 0 || index.size() == 3) {
+                    s.indices[lastAppendCound + 0] = index[i0];
+                    s.indices[lastAppendCound + 1] = index[i1];
+                    s.indices[lastAppendCound + 2] = index[i2];
+                    lastAppendCound += 3;
+                    index.erase(index.begin() + i1);
+                    break;
+                }
+                
+            }
+        }
+    }
+};
+
+struct ArrayShape {
+    Shape<uint16> shape;
+    simd_float4x4* transform;
+    int instanceCount;
+    bool update = true;
+    id<MTLBuffer> transformBuffer = nil;
+    
+    ArrayShape(Shape<uint16>& shapeA, simd_float4x4* transformArr, int count): shape(shapeA), transform(transformArr), instanceCount(count), update(true), transformBuffer(nil) {
+    }
+    
+    void buildBuffer(id<MTLDevice> metalDevice) {
+        if (!transformBuffer || update) {
+//            transformBuffer = [metalDevice newBufferWithLength:instanceCount * sizeof(simd_float4x4) options:MTLResourceStorageModeShared];
+//            
+//            memcpy([transformBuffer contents], transform, instanceCount * sizeof(simd_float4x4));
+            transformBuffer = [metalDevice newBufferWithBytesNoCopy:transform length:instanceCount * sizeof(simd_float4x4) options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+            }];
+            std::cout << "buffer built transform" << "\n";
+        }
+        update = false;
+    }
+};
+
+
+
+
+class ArrayModifier {
+public:
+    simd_float3 dPosition = {0, 0, 0};
+    simd_float3 dRotation = {0, 0, 0};
+    simd_float3 dScale = {0, 0, 0};
+    
+    template <typename Type>
+    ArrayShape MakeModifierArray(Shape<Type>& shapeI, int count) {
+        simd_float4x4* transform = new simd_float4x4[count];
+        for (int i = 0; i < count; i++) {
+            transform[i] = Translation(i * dPosition) * RotationX( i * dRotation.x) * RotationY( i * dRotation.y ) * RotationZ( i * dRotation.z ) *  Scale(1 + i * dScale);
+        }
+        return ArrayShape(shapeI, transform, count);
+    }
+    
+    ArrayShape MakeModifierSuperArray(ArrayShape& ArrayI, int count) {
+        simd_float4x4* transform = new simd_float4x4[count * ArrayI.instanceCount];
+        for (int i = 0; i < count; i++) {
+            memcpy(transform + i * ArrayI.instanceCount, ArrayI.transform, sizeof(simd_float4x4) * ArrayI.instanceCount);
+            for (int j = 0; j < ArrayI.instanceCount; j++) {
+                transform[i * ArrayI.instanceCount + j] = Translation(i * dPosition) * RotationX( i * dRotation.x) * RotationY( i * dRotation.y ) * RotationZ( i * dRotation.z ) *  Scale(1 + i * dScale) * transform[i * ArrayI.instanceCount + j];
+            }
+        }
+        return ArrayShape(ArrayI.shape, transform, count * ArrayI.instanceCount);
+    }
+    
+    template <typename Type>
+    ArrayShape MakeModifierArrayRadial(Shape<Type>& shapeI, int count) {
+        simd_float4x4* transform = new simd_float4x4[count];
+        
+        for (int i = 0; i < count; i++) {
+            transform[i] = RotationX( i * dRotation.x) * RotationY( i * dRotation.y ) * RotationZ( i * dRotation.z ) * Translation(i * dPosition)  *  Scale(1 + i * dScale);
+        }
+        return ArrayShape(shapeI, transform, count);
+    }
+    
+    ArrayShape MakeModifierSuperArrayRadial(ArrayShape& ArrayI, int count) {
+        simd_float4x4* transform = new simd_float4x4[count * ArrayI.instanceCount];
+        for (int i = 0; i < count; i++) {
+            memcpy(transform + i * ArrayI.instanceCount, ArrayI.transform, sizeof(simd_float4x4) * ArrayI.instanceCount);
+            for (int j = 0; j < ArrayI.instanceCount; j++) {
+                transform[i * ArrayI.instanceCount + j] =  RotationX( i * dRotation.x) * RotationY( i * dRotation.y ) * RotationZ( i * dRotation.z ) * Translation(i * dPosition)  *  Scale(1 + i * dScale) * transform[i * ArrayI.instanceCount + j];
+            }
+        }
+        return ArrayShape(ArrayI.shape, transform, count * ArrayI.instanceCount);
+    }
+};
+
+
+template <typename Type>
+ArrayShape buildLineArray(float start, float end, int count, Shape<Type> shapeI) {
+    simd_float4x4* transform = new simd_float4x4[count];
+    float d = (end - start) / (count-1);
+    for (int i = 0; i < count; i++) {
+        transform[i] = Translation(simd_make_float3(start + i * d, 0, 0));
+    }
+    return ArrayShape(shapeI, transform, count);
+}
+
+template <typename Type>
+ArrayShape buildDottedLine(simd_float3 dir, int count, Shape<Type> shapeI) {
+    simd_float4x4* transform = new simd_float4x4[count];
+    simd_float3 d = (dir) / (count-1);
+    for (int i = 0; i < count; i++) {
+        transform[i] = Translation(d * i);
+    }
+    return ArrayShape(shapeI, transform, count);
+}
+void updateDottedLine(simd_float3 dir, int count, simd_float4x4* transform) {
+    simd_float3 d = (dir) / (count-1);
+    for (int i = 0; i < count; i++) {
+        transform[i] = Translation(d * i);
+    }
+}
+
+enum class TransformationMode {
+    Orbit,
+    Translate,
+    Zoom
+};
+
+//class Camera3D {
+//    simd_float3 oldPosition = {0.0, 0.0, -3.0};
+//
+//
+//    simd_float3 up = {0, 1, 0};
+//    simd_float3 right = {1, 0, 0};
+//    simd_float3 forward = {0, 0, 1};
+//    
+//    float azimuthalAngle = 0;
+//    float polarAngle = 0;
+//    
+//    float farP = 100;
+//    float nearP = 0.1;
+//    
+//    float r = 1;
+//    float d = 1;
+//    float aspectRatio = 1;
+//    
+//    float minPolarAngle = -M_PI / 2;
+//    float maxPolarAngle = M_PI / 2;
+//    
+//    bool AxisUpdated = false;
+//    
+//
+//    float sensitivity = 1;
+//public:
+//    bool updated = false;
+//    bool OrthoPara = 1;
+//    simd_float3 position = {0.0, 0.0, -3.0};
+//    simd_float3 target = {0, 0, 0};
+//    simd_float4x4 viewMatrix;
+//    Camera3D() {
+//        simd_float3 vec = target - position;
+//        
+//        forward = simd::normalize(vec);
+//        right = simd::normalize(simd::cross(forward, up));
+//        up = simd::normalize(simd::cross(right, forward));
+//        AxisUpdated = true;
+//    }
+//    
+//    void updatePosition(simd_float2 drag, TransformationMode mode) {
+//        if (mode == TransformationMode::Translate) {
+//            if (!AxisUpdated) {
+//                simd_float3 vec = target - position;
+//                
+//                forward = simd::normalize(vec);
+//                right = simd::normalize(simd::cross(forward, up));
+//                up = simd::normalize(simd::cross(right, forward));
+//                AxisUpdated = true;
+//            }
+//
+////            std::cout << "Camera Pos" << position << " Angles: "<< azimuthalAngle << ", " << polarAngle <<"\n";
+//            
+//            auto dist = simd::length(target - position);
+//            position += (up * drag.y + right * drag.x) * sensitivity * dist;
+//            
+//            target = position + simd_normalize(forward) * dist;
+//            updateOLD();
+//        }
+//        else if (mode == TransformationMode::Orbit) {
+////            std::cout << "Camera Pos" << position << " Angles: "<< azimuthalAngle << ", " << polarAngle <<"\n";
+//            float sensitivity = 10.0;
+////            position = (RotationY(drag.x * 100) * RotationX(drag.y * 100) * simd_make_float4(position - target, 1) ).xyz + target;
+////            updateOLD();
+////            simd_float3 vec = target - position;
+////            forward = simd::normalize(vec);
+////            right = simd::normalize(simd::cross(forward, up));
+////            up = simd::normalize(simd::cross(right, forward));
+//            azimuthalAngle += drag.y * sensitivity;
+//            polarAngle     += drag.x * sensitivity;
+//
+//            // Update up vector based on azimuthal angle
+//            if (std::cos(azimuthalAngle) < 0.0f) {
+//                up = simd::float3{0, -1, 0};
+//            } else {
+//                up = simd::float3{0, 1, 0};
+//            }
+//
+//            // Calculate camera distance
+//            float distance = simd::length(target - position);
+//
+//            // Optionally clamp polar angle
+//            // polarAngle = std::fmax(0.01f, std::fmin(static_cast<float>(M_PI) - 0.01f, polarAngle));
+//            std::cout << up << "\n";
+//            // Calculate new camera position
+//            float x = target.x + distance * std::sin(polarAngle) * std::cos(azimuthalAngle) ;
+//            float y = target.y + distance * std::sin(azimuthalAngle) ;
+//            float z = target.z + distance * -std::cos(polarAngle) * std::cos(azimuthalAngle);
+//
+//            // Update camera position
+//            position = simd::float3{x, y, z};
+//
+//            // Call your camera update method here
+//            updateOLD(); // Assuming it's defined
+//            AxisUpdated = false;
+//            
+//        }
+//        else if (mode == TransformationMode::Zoom) {
+//            position = target + (oldPosition - target) * ( 1/drag.x);
+//            std::cout << (( drag.x)) << "\n";
+//        }
+//        updated = false;
+//    }
+//    
+//    void updateOLD() {
+//        oldPosition = position;
+//    }
+//    
+//    void setPosition(simd_float2 drag, TransformationMode mode) {
+//        if (mode == TransformationMode::Translate) {
+//            auto dist = simd::length(target - position);
+//            position = oldPosition + up * drag.y + right * drag.x;
+//            target = position + simd_normalize(forward) * dist;
+//        }
+//        else if (mode == TransformationMode::Orbit) {
+//            
+//            simd_float3 vec = position - target;
+//
+//            position = (RotationY(drag.x * 0.01) * RotationX(drag.y * 0.01) * simd_make_float4(vec, 1) ).xyz + target;
+//            updateOLD();
+////            vec = target - position;
+////            forward = simd::normalize(vec);
+////            right = simd::normalize(simd::cross(forward, up));
+////            up = simd::normalize(simd::cross(right, forward));
+//        }
+//        else if (mode == TransformationMode::Zoom) {
+//            position = target + (position - target) * drag.x;
+//        }
+//        updated = false;
+//    }
+//    
+//    void updateMatrix() {
+//        if (!updated) {
+//            simd_float3 zAxis = simd::normalize( target - position );
+//            simd_float3 xAxis = simd::normalize(simd::cross(up, zAxis));
+//
+//            simd_float3 yAxis = simd::normalize(simd::cross(zAxis, xAxis));
+//            
+//            // dot is used because first the rotation is undone then
+//            simd_float4 row0 = {xAxis.x, xAxis.y, xAxis.z, -simd::dot(xAxis, position)};
+//            simd_float4 row1 = {yAxis.x, yAxis.y, yAxis.z, -simd::dot(yAxis, position)};
+//            simd_float4 row2 = {zAxis.x, zAxis.y, zAxis.z, -simd::dot(zAxis, position)};
+//            simd_float4 row3 = {0,      0,      0,      1         };
+//
+//            if (OrthoPara) {
+//                d = tan(0.5 * M_PI * 0.25);
+//                
+//                r = d * aspectRatio;
+//                
+//                float k = farP - nearP;
+//                
+//                simd_float4 row4 = {1/r,  0,        0,                           0};
+//                simd_float4 row5 = {0,        1/d,  0,                           0};
+//                simd_float4 row6 = {0,        0,        farP/k,  -nearP * farP * (1/k)};
+//                simd_float4 row7 = {0.0f,     0.0f,     1.0f,                        0};
+//                
+//                simd_float4x4 lookat =  simd_matrix_from_rows(row0, row1, row2, row3);
+//                simd_float4x4 clipMat = simd_matrix_from_rows(row4, row5, row6, row7);
+//                
+//                viewMatrix = simd_mul(clipMat, lookat);
+//                
+//                updated = true;
+//            } else {
+//                float k = farP - nearP;
+//                simd_float4 row4 = {2/r,  0,    0,    0};
+//                simd_float4 row5 = {0,    2/d,  0,    0};
+//                simd_float4 row6 = {0,    0,    1/k,  -nearP * (1/k)};
+//                simd_float4 row7 = {0.0f, 0.0f, 0.0f, static_cast<float>(0.33 * simd_length(target - position))};
+//                simd_float4x4 lookat =  simd_matrix_from_rows(row0, row1, row2, row3);
+//                simd_float4x4 clipMat = simd_matrix_from_rows(row4, row5, row6, row7);
+//                viewMatrix = simd_mul(clipMat, lookat);
+//                updated = true;
+//            }
+// 
+//        }
+//    }
+//    
+//    
+//    void updateAspectRatio(float ratio) {
+//        aspectRatio = ratio;
+//        r = ratio * d;
+//        updated = false;
+//    }
+//};
+
+
+class Camera3D {
+    simd_float3 oldPosition = {0.0, 0.0, -3.0};
+    simd_float3 up = {0, 1, 0};
+    simd_float3 right = {1, 0, 0};
+    simd_float3 forward = {0, 0, 1};
+    
+    float azimuthalAngle = 0;
+    float polarAngle = 0;
+    
+    // Projection parameters
+    float fov = M_PI * 0.25f; // 45 degrees field of view
+    float orthoSize = 10.0f;  // Size of orthographic view
+    float aspectRatio = 1;
+    
+    // Camera Limits
+    float farP = 1000;
+    float nearP = 0.1;
+    float minPolarAngle = -M_PI / 2 + 0.1;
+    float maxPolarAngle = M_PI / 2 - 0.1;
+    
+    bool AxisUpdated = false;
+    float scale = 1;
+    float sensitivity = 1;
+
+public:
+    bool updated = false;
+    bool isPerspective = true; // true = perspective, false = orthographic
+    simd_float3 position = {0.0, 0.0, -3.00};
+    simd_float3 target = {0, 0, 0};
+    simd_float4x4 viewMatrix;
+    simd_float4x4 inverseProjectionMatrix;
+    
+    Camera3D() {
+        simd_float3 vec = target - position;
+        forward = simd::normalize(vec);
+        right = simd::normalize(simd::cross(forward, up));
+        up = simd::normalize(simd::cross(right, forward));
+        AxisUpdated = true;
+    }
+    
+    void updateOLD() {
+        oldPosition = position;
+        scale = 1;
+    }
+    
+    void updateMatrix() {
+        if (!updated) {
+            // Create view matrix (look-at)
+            simd_float3 zAxis = simd::normalize(target - position); // Camera forward (towards viewer in RH)
+            simd_float3 xAxis = simd::normalize(simd::cross(up, zAxis)); // Right
+            simd_float3 yAxis = simd::normalize(simd::cross(zAxis, xAxis)); // Up
+            
+            // View matrix (right-handed)
+            simd_float4 row0 = {xAxis.x, xAxis.y, xAxis.z, -simd_dot(xAxis, position)};
+            simd_float4 row1 = {yAxis.x, yAxis.y, yAxis.z, -simd_dot(yAxis, position)};
+            simd_float4 row2 = {zAxis.x, zAxis.y, zAxis.z, -simd_dot(zAxis, position)};
+            simd_float4 row3 = {0,      0,      0,      1         };
+            
+            simd_float4x4 viewMat = simd_matrix_from_rows(row0, row1, row2, row3);
+            
+            // Create projection matrix
+            simd_float4x4 projMat;
+            if (isPerspective) {
+                // Perspective projection matrix (right-handed, 0 to 1 depth)
+                
+                float yScale = 1.0f / tanf(fov * 0.5f);     // cotangent of half FOV
+                float xScale = yScale / aspectRatio;
+                float zRange = (farP - nearP);
+                float zScale = farP / zRange;
+                float wzScale = -farP * nearP / zRange;
+
+                // Construct rows as SIMD4 vectors
+                simd_float4 row0 = { xScale, 0,       0,      0 };
+                simd_float4 row1 = { 0,       yScale, 0,      0 };
+                simd_float4 row2 = { 0,       0,       zScale, wzScale };
+                simd_float4 row3 = { 0,       0,       1,      0 };
+
+                // Build the matrix from rows
+                projMat = simd_matrix_from_rows(row0, row1, row2, row3);
+            } else {
+                // Orthographic projection matrix (0 to 1 depth)
+                float right = orthoSize * aspectRatio * 0.5f;
+                float left = -right;
+                float top = orthoSize * 0.5f;
+                float bottom = -top;
+                float range = farP - nearP;
+                
+                simd_float4 proj0 = {2.0f / (right - left), 0, 0, 0};
+                simd_float4 proj1 = {0, 2.0f / (top - bottom), 0, 0};
+                simd_float4 proj2 = {0, 0, 1.0f / range, 0};
+                simd_float4 proj3 = {0, 0, -nearP / range, 1};
+                
+                projMat = simd_matrix(proj0, proj1, proj2, proj3);
+            }
+            
+//            std::cout << simd_transpose(viewMat) << "\n" << simd_transpose(projMat) << "\n";
+            
+            // Combine projection and view matrices
+            viewMatrix = simd_mul(projMat, viewMat);
+            inverseProjectionMatrix = inverseProjectionMat();
+            updated = true;
+        }
+    }
+    
+    void handleMouseEvents(float deltaX, float deltaY, bool isRightMouseButton, bool isShiftPressed, TransformationMode eventType) {
+            float sensitivity = 0.01f;
+            
+            if (isRightMouseButton || eventType == TransformationMode::Translate) {
+                // Pan camera
+                if (!AxisUpdated) {
+                    simd_float3 vec = target - position;
+                    
+                    forward = simd::normalize(vec);
+                    right = simd::normalize(simd::cross(forward, up));
+                    up = simd::normalize(simd::cross(right, forward));
+                    AxisUpdated = true;
+                }
+                auto dist = simd_length(target-position);
+                auto dP = (up * deltaY + right * deltaX) * 0.05 * sensitivity * dist;
+                target += dP;
+                position += dP;
+                updateOLD();
+            } else if (eventType == TransformationMode::Orbit){
+                // Orbit camera
+                azimuthalAngle += deltaY * sensitivity;
+                polarAngle     += deltaX * sensitivity;
+
+                // Update up vector based on azimuthal angle
+                if (std::cos(azimuthalAngle) < 0.0f) {
+                    up = simd::float3{0, -1, 0};
+                } else {
+                    up = simd::float3{0, 1, 0};
+                }
+
+                // Calculate camera distance
+                float distance = simd::length(target - position);
+
+                // Optionally clamp polar angle
+                // polarAngle = std::fmax(0.01f, std::fmin(static_cast<float>(M_PI) - 0.01f, polarAngle));
+                // Calculate new camera position
+                float x = target.x + distance * std::sin(polarAngle) * std::cos(azimuthalAngle) ;
+                float y = target.y + distance * std::sin(azimuthalAngle) ;
+                float z = target.z + distance * -std::cos(polarAngle) * std::cos(azimuthalAngle);
+
+                // Update camera position
+                position = simd::float3{x, y, z};
+                updateOLD(); // Assuming it's defined
+                AxisUpdated = false;
+            } else if (eventType == TransformationMode::Zoom) {
+                position = target + (oldPosition - target) * (1 / deltaX );
+            }
+            updated = false;
+//            std::cout << position;
+            
+        }
+    void updateRawCamPosition(simd_float3 dPosition) {
+        position += dPosition;
+        target += dPosition;
+        updated = false;
+        
+    }
+    
+    void updateAspectRatio(float ratio) {
+        aspectRatio = ratio;
+        updated = false;
+    }
+    
+    void setFieldOfView(float fovRadians) {
+        fov = fovRadians;
+        updated = false;
+    }
+    
+    void setOrthographicSize(float size) {
+        orthoSize = size;
+        updated = false;
+    }
+    
+    void toggleProjection() {
+        isPerspective = !isPerspective;
+        updated = false;
+        AxisUpdated = false;
+    }
+    
+    simd_float4x4 inverseProjectionMat() {
+        return  simd_inverse(viewMatrix);
+    }
+};
+
+
+@interface Renderer : NSObject<MTKViewDelegate>
+{
+    @public
+        id<MTLDevice> metalDevice;
+        id<MTLCommandQueue> CommandQueue;
+        id<MTLRenderPipelineState> PlaneRenderPipelineState;
+        id<MTLRenderPipelineState> InfiniteGridRenderPipelineState;
+        id<MTLComputePipelineState> BasicComputePipelineState;
+        id<MTLComputePipelineState> ClearPassPipelineState;
+        id<MTLRenderPipelineState> BasicRenderPipelineState;
+        id<MTLRenderPipelineState> LightingRenderPipelineState;
+        id<MTLDepthStencilState> BasicDepthStencilState;
+        id<MTLTexture> offscreenTexture;
+        id<MTLRenderPipelineState> instanceRenderPipelineState;
+        id<MTLRenderPipelineState> PointCloudRenderPipelineState;
+        id<MTLRenderPipelineState> MeshPointCloudRenderPipelineState;
+        size_t width;
+        size_t height;
+        uint8_t sampleCount;
+        std::vector<Shape<uint16>> _objectQueue;
+        std::vector<ArrayShape> _objectQueueInstanced;
+        std::vector<PointCloud> _pointCloudQueue;
+        std::vector<ObjMesh> _meshpointCloudObjectQueue;
+        std::vector<ObjMesh> _meshObjectQueue;
+        std::vector<ObjMesh> _lightingObjectQueue;
+        std::vector<Shape<uint16>> _ComposedObjectQueue;
+        MTLClearColor worldColour;
+        Camera3D cam;
+    
+    }
+
+//@property std::vector<Shape<uint16>> objectQueue;
+- (instancetype)initWithDevice:(id<MTLDevice>)device :(size_t)widthV :(size_t)heightV;
+- (MTLVertexDescriptor*) createPlaneMetalVertexDescriptor;
+
+- (void)updateBaseImage:(MatrixH<3, uint8_t>&) layer;
+
+@end
+
+@implementation Renderer
+
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device :(size_t)widthV :(size_t)heightV :(uint8_t)sampleCount{
+    NSLog(@"Init Nothing");
+    self = [super init];
+    NSLog(@"%@", device);
+    NSError* error = nil;
+    metalDevice = device;
+    CommandQueue = [metalDevice newCommandQueue];
+    width = 1920;
+    height = 1080;
+    self->sampleCount = sampleCount;
+    worldColour = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+    id<MTLLibrary> library = [metalDevice newDefaultLibrary];
+
+    id<MTLFunction> planeVertexFunc = [library newFunctionWithName:@"planeVertexShader"];
+    id<MTLFunction> planeFragmentFunc = [library newFunctionWithName:@"planeFragmentShader"];
+    
+    MTLVertexDescriptor* VertexDesc = [self createPlaneMetalVertexDescriptor];
+    
+    MTLRenderPipelineDescriptor *desc =  [[MTLRenderPipelineDescriptor alloc] init];
+    [[desc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    MTLRenderPipelineColorAttachmentDescriptor *colorAttachment = [desc colorAttachments][0];
+    colorAttachment.blendingEnabled = YES;
+    colorAttachment.rgbBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.alphaBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    colorAttachment.sourceAlphaBlendFactor = MTLBlendFactorSourceAlpha;
+    colorAttachment.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    colorAttachment.blendingEnabled = YES;
+    colorAttachment.rgbBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.alphaBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+
+    [desc setVertexDescriptor:VertexDesc];
+    [desc setVertexFunction:planeVertexFunc];
+    [desc setFragmentFunction:planeFragmentFunc];
+    [desc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [desc setRasterSampleCount:sampleCount];
+    PlaneRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:desc error:&error];
+    
+    
+    id<MTLFunction> InfiniteGridVertexFunc = [library newFunctionWithName:@"InfiniteGridVertexShader"];
+    id<MTLFunction> InfiniteGridFragmentFunc = [library newFunctionWithName:@"InfiniteGridFragmentShader"];
+    MTLRenderPipelineDescriptor *InfiniteGridDesc =  [[MTLRenderPipelineDescriptor alloc] init];
+    [[InfiniteGridDesc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    colorAttachment = [InfiniteGridDesc colorAttachments][0];
+    colorAttachment.blendingEnabled = YES;
+    colorAttachment.rgbBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.alphaBlendOperation = MTLBlendOperationAdd;
+    colorAttachment.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    
+    colorAttachment.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    colorAttachment.sourceAlphaBlendFactor = MTLBlendFactorSourceAlpha;
+    colorAttachment.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    [InfiniteGridDesc setVertexFunction:InfiniteGridVertexFunc];
+    [InfiniteGridDesc setFragmentFunction:InfiniteGridFragmentFunc];
+    [InfiniteGridDesc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [InfiniteGridDesc setRasterSampleCount:sampleCount];
+    InfiniteGridRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:InfiniteGridDesc error:&error];
+    
+    id<MTLFunction> basicVertexFunc = [library newFunctionWithName:@"basicVertexShader"];
+    id<MTLFunction> basicFragmentFunc = [library newFunctionWithName:@"basicFragmentShader"];
+    
+    MTLVertexDescriptor* basicVertexDesc = [self createBasicMetalVertexDescriptor];
+    
+    MTLRenderPipelineDescriptor *basic_desc =  [[MTLRenderPipelineDescriptor alloc] init];
+    [[basic_desc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [basic_desc setVertexDescriptor:basicVertexDesc];
+    [basic_desc setVertexFunction:basicVertexFunc];
+    [basic_desc setFragmentFunction:basicFragmentFunc];
+    [basic_desc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [basic_desc setRasterSampleCount:sampleCount];
+    BasicRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:basic_desc error:&error];
+    
+    MTLDepthStencilDescriptor *depthStencilDesc = [[MTLDepthStencilDescriptor alloc] init];
+    depthStencilDesc.depthCompareFunction = MTLCompareFunctionLess;
+    depthStencilDesc.depthWriteEnabled = YES;
+
+    // Create the depth stencil state from the device.
+    BasicDepthStencilState = [metalDevice newDepthStencilStateWithDescriptor:depthStencilDesc];
+    
+    id<MTLFunction> instanceVertexFunc = [library newFunctionWithName:@"instanceVertexShader"];
+    id<MTLFunction> instanceFragmentFunc = [library newFunctionWithName:@"basicFragmentShader"]; // same fragment shader
+
+    // Set up the render pipeline descriptor for instanced rendering.
+    MTLRenderPipelineDescriptor *instancedDesc = [[MTLRenderPipelineDescriptor alloc] init];
+    [[instancedDesc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [instancedDesc setVertexDescriptor:basicVertexDesc];
+    [instancedDesc setVertexFunction:instanceVertexFunc];
+    [instancedDesc setFragmentFunction:instanceFragmentFunc];
+    [instancedDesc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [instancedDesc setRasterSampleCount:sampleCount];
+    // Create the pipeline state object
+    instanceRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:instancedDesc error:&error];
+    
+    
+    id<MTLFunction> pointCloudVertexFunc = [library newFunctionWithName:@"pointCloudVertexShader"];
+    id<MTLFunction> pointCloudFragmentFunc = [library newFunctionWithName:@"pointCloudFragmentShader"];
+    
+    // Create a vertex descriptor appropriate for instanced rendering.
+    MTLVertexDescriptor* pointCloudVertexDesc = [self createPointCloudVertexDescriptor];
+    // Set up the render pipeline descriptor for instanced rendering.
+    MTLRenderPipelineDescriptor *pointCloudDesc = [[MTLRenderPipelineDescriptor alloc] init];
+    [[pointCloudDesc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [pointCloudDesc setVertexDescriptor:pointCloudVertexDesc];
+    [pointCloudDesc setVertexFunction:pointCloudVertexFunc];
+    [pointCloudDesc setFragmentFunction:pointCloudFragmentFunc];
+    [pointCloudDesc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [pointCloudDesc setRasterSampleCount:sampleCount];
+    // Create the pipeline state object
+    PointCloudRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:pointCloudDesc error:&error];
+    
+    id<MTLFunction> meshPointCloudVertexFunc = [library newFunctionWithName:@"MeshPointCloudVertexShader"];
+    id<MTLFunction> meshPointCloudFragmentFunc = [library newFunctionWithName:@"meshPointCloudFragmentShader"];
+    
+    
+    MTLRenderPipelineDescriptor *meshPointCloud_desc =  [[MTLRenderPipelineDescriptor alloc] init];
+    [[meshPointCloud_desc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [meshPointCloud_desc setVertexDescriptor:basicVertexDesc];
+    [meshPointCloud_desc setVertexFunction:meshPointCloudVertexFunc];
+    [meshPointCloud_desc setFragmentFunction:meshPointCloudFragmentFunc];
+    [meshPointCloud_desc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [meshPointCloud_desc setRasterSampleCount:sampleCount];
+    MeshPointCloudRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:meshPointCloud_desc error:&error];
+    
+    id<MTLFunction> lightingVertexFunc = [library newFunctionWithName:@"lightingVertexShader"];
+    id<MTLFunction> lightingFragmentFunc = [library newFunctionWithName:@"lightingFragmentShader"];
+    
+    MTLRenderPipelineDescriptor *lighting_desc =  [[MTLRenderPipelineDescriptor alloc] init];
+    [[lighting_desc colorAttachments][0] setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [lighting_desc setVertexDescriptor:basicVertexDesc];
+    [lighting_desc setVertexFunction:lightingVertexFunc];
+    [lighting_desc setFragmentFunction:lightingFragmentFunc];
+    [lighting_desc setDepthAttachmentPixelFormat:MTLPixelFormatDepth16Unorm];
+    [lighting_desc setRasterSampleCount:sampleCount];
+    LightingRenderPipelineState = [metalDevice newRenderPipelineStateWithDescriptor:lighting_desc error:&error];
+    
+    cam = Camera3D();
+    auto A = MatrixH<1, uint8_t>({0, 0, 0, 0});
+    MatrixH<3, uint8_t> clearImg = MatrixH<3, uint8_t>::repeating({height, width}, A);
+    offscreenTexture = clearImg.ToMTLTexture();
+    return self;
+}
+
+
+
+
+- (void)updateBaseImage:(MatrixH<3, uint8_t>&) layer {
+    if (layer.total_size == 0 || !layer.buffer) {
+        layer.buffer = new uint8_t[width * height * 4];
+        layer.shape[0] = height;
+        layer.shape[1] = width;
+        layer.shape[2] = 4;
+        layer.total_size = height * width * 4;
+    }
+    
+    if (!offscreenTexture || layer.shape[0] != height || layer.shape[1] != width) {
+        NSLog(@"Texture was Wrong; Setting the correct one");
+        width = layer.shape[1];
+        height = layer.shape[0];
+        MTLTextureDescriptor* drawableDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+                                                                                                width:(NSUInteger)width
+                                                                                               height:(NSUInteger)height
+                                                                                            mipmapped:NO];
+        drawableDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        // Use shared storage so the CPU can read the texture data.
+        drawableDesc.storageMode = MTLStorageModeShared;
+    
+    
+        offscreenTexture = [metalDevice newTextureWithDescriptor:drawableDesc];
+    }
+    
+    MTLRegion region = MTLRegionMake2D(0, 0, (NSUInteger)width, (NSUInteger)height);
+    NSUInteger bytesPerRow = width * 4;  // 4 bytes per pixel for BGRA8
+    
+    
+    id<MTLBuffer> buffer = [metalDevice newBufferWithBytesNoCopy:layer.buffer length:bytesPerRow * height options:MTLResourceStorageModeShared deallocator:^(void * _Nonnull pointer, NSUInteger length) {
+    }];
+    
+    id<MTLCommandBuffer> commandBuffer = [CommandQueue commandBuffer];
+    id<MTLBlitCommandEncoder> blitEncoder = [commandBuffer blitCommandEncoder];
+
+    [blitEncoder copyFromBuffer:buffer
+                   sourceOffset:0
+              sourceBytesPerRow:bytesPerRow
+            sourceBytesPerImage:bytesPerRow * height
+                     sourceSize:region.size
+                      toTexture:offscreenTexture
+               destinationSlice:0
+               destinationLevel:0
+              destinationOrigin:region.origin];
+
+    [blitEncoder endEncoding];
+    [commandBuffer commit];
+
+
+//    [offscreenTexture replaceRegion:region
+//                        mipmapLevel:0
+//                          withBytes:layer.buffer
+//                        bytesPerRow:bytesPerRow];
+}
+
+
+
+- (void)drawInMTKView:(nonnull MTKView *)view {
+    id<CAMetalDrawable> drawable = [view currentDrawable];
+    id<MTLCommandBuffer> cmdBuffer = [CommandQueue commandBuffer];
+    
+    MTLRenderPassDescriptor *passDescriptor = [view currentRenderPassDescriptor];
+    passDescriptor.defaultRasterSampleCount = 4;
+//    id<MTLBlitCommandEncoder> blitEncoder = [cmdBuffer blitCommandEncoder];
+//    [blitEncoder copyFromTexture:offscreenTexture
+//                     sourceSlice:0
+//                     sourceLevel:0
+//                    sourceOrigin:MTLOriginMake(0, 0, 0)
+//                      sourceSize:MTLSizeMake(width, height, 1)
+//                       toTexture:drawable.texture
+//                destinationSlice:0
+//                destinationLevel:0
+//               destinationOrigin:MTLOriginMake(0, 0, 0)];
+//    [blitEncoder endEncoding];
+    
+//    passDescriptor.colorAttachments[0].texture = drawable.texture;
+    passDescriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
+    passDescriptor.colorAttachments[0].clearColor = worldColour;
+    passDescriptor.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+    
+
+    
+    passDescriptor.depthAttachment.loadAction = MTLLoadActionClear;
+    passDescriptor.depthAttachment.storeAction = MTLStoreActionDontCare;
+    passDescriptor.depthAttachment.clearDepth = 1.0;
+   
+    id<MTLRenderCommandEncoder> cmdEncoder = [cmdBuffer renderCommandEncoderWithDescriptor:passDescriptor];
+
+#if !TARGET_OS_IPHONE
+    float vertexData[] = {-1, -1, 0, 1,
+        1, -1, 1, 1,
+        -1,  1, 0, 0,
+        1,  1, 1, 0};
+#endif
+
+#if TARGET_OS_IPHONE
+    float vertexData[] = {-1, -1, 1, 0,
+        1, -1, 1, 1,
+        -1,  1, 0, 0,
+        1,  1, 0, 1};
+#endif
+//
+    [cmdEncoder setDepthStencilState:BasicDepthStencilState];
+    [cmdEncoder setRenderPipelineState:PlaneRenderPipelineState];
+    [cmdEncoder setVertexBytes:vertexData length:  16 * sizeof(float) atIndex:0];
+    [cmdEncoder setFragmentTexture:offscreenTexture atIndex:0];
+    [cmdEncoder setRenderPipelineState:PlaneRenderPipelineState];
+    [cmdEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+//    [cmdEncoder setCullMode:MTLCullModeNone];
+//    [cmdEncoder setFrontFacingWinding:MTLWindingCounterClockwise];
+    if (!cmdEncoder) {
+        NSLog(@"Drawable is nil! Nothing will be displayed.");
+        return;
+    }
+    
+    cam.updateMatrix();
+    simd_float4x4 transform;
+    [cmdEncoder setRenderPipelineState:InfiniteGridRenderPipelineState];
+    [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:0];
+    [cmdEncoder setVertexBytes:&cam.target length:sizeof(simd_float3) atIndex:1];
+    [cmdEncoder setVertexBytes:&cam.inverseProjectionMatrix length:sizeof(simd_float4x4) atIndex:2];
+    [cmdEncoder setFragmentBytes:&cam.target length:sizeof(simd_float3) atIndex:0];
+    [cmdEncoder setFragmentBytes:&cam.inverseProjectionMatrix length:sizeof(simd_float4x4) atIndex:1];
+    [cmdEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    
+    [cmdEncoder setRenderPipelineState:BasicRenderPipelineState];
+
+    for (int i = 0; i < _objectQueue.size(); i++) {
+        
+        Shape<uint16> shape = _objectQueue[i];
+        _objectQueue[i].buildBuffers(metalDevice);
+        transform = _objectQueue[i].Transformer();
+        [cmdEncoder setVertexBuffer:_objectQueue[i].vertexBuffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(simd_float4x4) atIndex:1];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        [cmdEncoder drawIndexedPrimitives:_objectQueue[i].drawType indexCount:shape.indexCount indexType:MTLIndexTypeUInt16 indexBuffer:_objectQueue[i].indexBuffer indexBufferOffset:0];
+        
+    }
+    
+    for (int i = 0; i < _meshObjectQueue.size(); i++) {
+        transform = Identity();
+        [cmdEncoder setVertexBuffer:_meshObjectQueue[i].metalMesh.vertexBuffers[0].buffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(simd_float4x4) atIndex:1];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        
+        for (int j = 0; j < _meshObjectQueue[i].metalMesh.submeshes.count; j++) {
+            
+            [cmdEncoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_meshObjectQueue[i].metalMesh.submeshes[j].indexCount indexType:_meshObjectQueue[i].metalMesh.submeshes[j].indexType indexBuffer:_meshObjectQueue[i].metalMesh.submeshes[j].indexBuffer.buffer indexBufferOffset:_meshObjectQueue[i].metalMesh.submeshes[j].indexBuffer.offset];
+        }
+        
+    }
+    
+    [cmdEncoder setRenderPipelineState:instanceRenderPipelineState];
+
+    for (int i = 0; i < _objectQueueInstanced.size(); i++) {
+        _objectQueueInstanced[i].buildBuffer(metalDevice);
+        _objectQueueInstanced[i].shape.buildBuffers(metalDevice);
+        transform = _objectQueueInstanced[i].shape.Transformer();
+
+        [cmdEncoder setVertexBuffer:_objectQueueInstanced[i].shape.vertexBuffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(matrix_float4x4) atIndex:1];
+        [cmdEncoder setVertexBuffer:_objectQueueInstanced[i].transformBuffer offset:0 atIndex:3];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        [cmdEncoder drawIndexedPrimitives:_objectQueueInstanced[i].shape.drawType
+                            indexCount:_objectQueueInstanced[i].shape.indexCount
+                             indexType:MTLIndexTypeUInt16
+                           indexBuffer:_objectQueueInstanced[i].shape.indexBuffer
+                     indexBufferOffset:0
+                         instanceCount:_objectQueueInstanced[i].instanceCount];
+    }
+    
+    [cmdEncoder setRenderPipelineState:PointCloudRenderPipelineState];
+
+    for (int i = 0; i < _pointCloudQueue.size(); i++) {
+        _pointCloudQueue[i].buildBuffers(metalDevice);
+        transform = Identity();
+
+        [cmdEncoder setVertexBuffer:_pointCloudQueue[i].pointsBuffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(matrix_float4x4) atIndex:1];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        [cmdEncoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:_pointCloudQueue[i].points.total_size];
+    }
+    [cmdEncoder setRenderPipelineState:MeshPointCloudRenderPipelineState];
+    for (int i = 0; i < _meshpointCloudObjectQueue.size(); i++) {
+        transform = Identity();
+        [cmdEncoder setVertexBuffer:_meshpointCloudObjectQueue[i].metalMesh.vertexBuffers[0].buffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(simd_float4x4) atIndex:1];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        
+        for (int j = 0; j < _meshpointCloudObjectQueue[i].metalMesh.submeshes.count; j++) {
+            
+            [cmdEncoder drawIndexedPrimitives:MTLPrimitiveTypeLineStrip indexCount:_meshpointCloudObjectQueue[i].metalMesh.submeshes[j].indexCount indexType:_meshpointCloudObjectQueue[i].metalMesh.submeshes[j].indexType indexBuffer:_meshpointCloudObjectQueue[i].metalMesh.submeshes[j].indexBuffer.buffer indexBufferOffset:_meshpointCloudObjectQueue[i].metalMesh.submeshes[j].indexBuffer.offset];
+        }
+        
+    }
+    
+    [cmdEncoder setRenderPipelineState:LightingRenderPipelineState];
+    for (int i = 0; i < _lightingObjectQueue.size(); i++) {
+        transform = Identity();
+        
+        [cmdEncoder setVertexBuffer:_lightingObjectQueue[i].metalMesh.vertexBuffers[0].buffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(simd_float4x4) atIndex:1];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        
+        [cmdEncoder setFragmentTexture:_lightingObjectQueue[i].texture atIndex:0];
+        for (int j = 0; j < _lightingObjectQueue[i].metalMesh.submeshes.count; j++) {
+            
+            [cmdEncoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_lightingObjectQueue[i].metalMesh.submeshes[j].indexCount indexType:_lightingObjectQueue[i].metalMesh.submeshes[j].indexType indexBuffer:_lightingObjectQueue[i].metalMesh.submeshes[j].indexBuffer.buffer indexBufferOffset:_lightingObjectQueue[i].metalMesh.submeshes[j].indexBuffer.offset];
+        }
+        
+    }
+    for (int i = 0; i < _ComposedObjectQueue.size(); i++) {
+        
+        Shape<uint16> shape = _ComposedObjectQueue[i];
+        _ComposedObjectQueue[i].buildBuffers(metalDevice);
+        transform = _ComposedObjectQueue[i].Transformer();
+        [cmdEncoder setVertexBuffer:_ComposedObjectQueue[i].vertexBuffer offset:0 atIndex:0];
+        [cmdEncoder setVertexBytes:&transform length:sizeof(simd_float4x4) atIndex:1];
+        [cmdEncoder setFragmentBytes:&shape.textured length:sizeof(bool) atIndex:0];
+        [cmdEncoder setVertexBytes:&cam.viewMatrix length:sizeof(simd_float4x4) atIndex:2];
+        [cmdEncoder setFragmentTexture:_ComposedObjectQueue[i].texture atIndex:0];
+        [cmdEncoder drawIndexedPrimitives:_ComposedObjectQueue[i].drawType indexCount:shape.indexCount indexType:MTLIndexTypeUInt16 indexBuffer:_ComposedObjectQueue[i].indexBuffer indexBufferOffset:0];
+        
+    }
+
+    
+    [cmdEncoder endEncoding];
+    [cmdBuffer presentDrawable:drawable];
+    [cmdBuffer commit];
+    [cmdBuffer waitUntilCompleted];
+    
+}
+
+- (MTLVertexDescriptor*) createPlaneMetalVertexDescriptor {
+    MTLVertexDescriptor* mtlVertexDescriptor = [[MTLVertexDescriptor alloc] init ];
+    // Store position in attribute[0]
+    mtlVertexDescriptor.attributes[0].format = MTLVertexFormatFloat2;
+    mtlVertexDescriptor.attributes[0].offset = 0;
+    mtlVertexDescriptor.attributes[0].bufferIndex = 0;
+
+    // Store texture coordinates in attribute[1]
+    mtlVertexDescriptor.attributes[1].format = MTLVertexFormatFloat2;
+    mtlVertexDescriptor.attributes[1].offset = sizeof(simd_float2);
+    mtlVertexDescriptor.attributes[1].bufferIndex = 0;
+
+    // Set stride to twice the bytes per float2.
+    mtlVertexDescriptor.layouts[0].stride = 2 * sizeof(simd_float2);
+    mtlVertexDescriptor.layouts[0].stepRate = 1;
+    mtlVertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    
+    return mtlVertexDescriptor;
+}
+
+- (MTLVertexDescriptor*) createPointCloudVertexDescriptor {
+    MTLVertexDescriptor* mtlVertexDescriptor = [[MTLVertexDescriptor alloc] init ];
+    // Store position in attribute[0]
+    mtlVertexDescriptor.attributes[0].format = MTLVertexFormatFloat3;
+    mtlVertexDescriptor.attributes[0].offset = 0;
+    mtlVertexDescriptor.attributes[0].bufferIndex = 0;
+
+    // Store texture coordinates in attribute[1]
+    mtlVertexDescriptor.attributes[1].format = MTLVertexFormatFloat3;
+    mtlVertexDescriptor.attributes[1].offset = sizeof(simd_float3);
+    mtlVertexDescriptor.attributes[1].bufferIndex = 0;
+
+    // Set stride to the bytes per float3 and float4.
+    mtlVertexDescriptor.layouts[0].stride = sizeof(simd_float3)+sizeof(simd_float4);
+    mtlVertexDescriptor.layouts[0].stepRate = 1;
+    mtlVertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    
+    return mtlVertexDescriptor;
+}
+
+- (MTLVertexDescriptor*) createBasicMetalVertexDescriptor {
+    MTLVertexDescriptor* mtlVertexDescriptor = [[MTLVertexDescriptor alloc] init ];
+    // Store position in attribute[0]
+    mtlVertexDescriptor.attributes[0].format = MTLVertexFormatFloat3;
+    mtlVertexDescriptor.attributes[0].offset = 0;
+    mtlVertexDescriptor.attributes[0].bufferIndex = 0;
+
+    // Store texture coordinates in attribute[1]
+    mtlVertexDescriptor.attributes[1].format = MTLVertexFormatFloat4;
+    mtlVertexDescriptor.attributes[1].offset = sizeof(simd_float3);
+    mtlVertexDescriptor.attributes[1].bufferIndex = 0;
+
+    mtlVertexDescriptor.attributes[2].format = MTLVertexFormatFloat2;
+    mtlVertexDescriptor.attributes[2].offset = sizeof(simd_float3) + sizeof(simd_float4);
+    mtlVertexDescriptor.attributes[2].bufferIndex = 0;
+    
+    mtlVertexDescriptor.attributes[3].format = MTLVertexFormatFloat3;
+    mtlVertexDescriptor.attributes[3].offset = sizeof(simd_float3) + sizeof(simd_float4) + sizeof(simd_float2);
+    mtlVertexDescriptor.attributes[3].bufferIndex = 0;
+    
+    // Set stride to twice the bytes per float2.
+    mtlVertexDescriptor.layouts[0].stride = sizeof(Vertex3D);
+    mtlVertexDescriptor.layouts[0].stepRate = 1;
+    mtlVertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    
+    return mtlVertexDescriptor;
+}
+
+
+- (void)mtkView:(nonnull MTKView *)view drawableSizeWillChange:(CGSize)size {
+    cam.updateAspectRatio(size.width / size.height);
+}
+
+@end
+
+@interface MyMetalView : MTKView {
+    @public
+        bool shiftPressed;
+        bool isActiveView;
+        simd_float4 intPointInWorldSpaceOld;
+        bool updatedOldRay;
+}
+
+
+
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *pressedKeys;
+@property (nonatomic, strong) NSTimer *cameraTimer;
+
+
+
+@end
+
+@implementation MyMetalView
+
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+- (instancetype)initWithFrame:(CGRect)frameRect device:(id<MTLDevice>)device {
+    self = [super initWithFrame:frameRect device:device];
+    
+    if (self) {
+        self.pressedKeys = [NSMutableSet set];
+        self.cameraTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 120.0)
+                                                            target:self
+                                                          selector:@selector(updateCamera)
+                                                          userInfo:nil
+                                                           repeats:YES];
+        shiftPressed = false;
+        isActiveView = true;
+    }
+    return self;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    float deltaX = event.deltaX;
+    float deltaY = event.deltaY;
+    BOOL isShift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    bool onShape = false;
+    
+    Renderer *renderer = (Renderer *)self.delegate;
+    NSPoint mouseLocation = [self convertPoint:[event locationInWindow] fromView:nil];
+    simd_float2 currentMousePos = simd_make_float2((mouseLocation.x / self.frame.size.width), (mouseLocation.y / self.frame.size.height));
+    simd_float4 currentMouseDrag = simd_make_float4((deltaX / (float)self.frame.size.width), (-deltaY / (float)self.frame.size.height), 0, 1);
+    
+    currentMouseDrag.xyz *= 2;
+    currentMousePos = 2 * currentMousePos - 1.0f;
+    simd_float4 rayInViewSpace = simd_make_float4(currentMousePos, 0, 1);
+    simd_float4 intPoint;
+    for (int i = 0; i < renderer->_objectQueue.size(); i++) {
+        if (renderer->_objectQueue[i].dragable) {
+            if (renderer->_objectQueue[i].intersectRay(simd_make_float4(0, 0, 1, 1), rayInViewSpace, renderer->cam.viewMatrix, intPoint, true)) {
+                onShape = true;
+                currentMouseDrag *= intPoint.w;
+                currentMouseDrag.z = intPoint.z;
+                currentMouseDrag.zw *= 0;
+                std::cout << "current W " <<  intPoint.w << "\n";
+                std::cout << "intersection pont: "<< intPoint << " cursor in ViewSpace: " << rayInViewSpace << "current MouseDrag" << currentMouseDrag << "\n";
+                currentMouseDrag = simd_mul(renderer->cam.inverseProjectionMatrix, currentMouseDrag);
+                std::cout << currentMouseDrag << "\n";
+                renderer->_objectQueue[i].position += simd_make_float3(currentMouseDrag.x,currentMouseDrag.y,0);
+                renderer->_objectQueue[i].triggerCallbacks();
+                break;
+            }
+        }
+         
+    }
+
+    if (!onShape) {
+        renderer->cam.handleMouseEvents(deltaX, -deltaY, NO, isShift, TransformationMode::Orbit);
+    }
+}
+
+//- (void)mouseDragged:(NSEvent *)event {
+//    float deltaX = event.deltaX;
+//    float deltaY = event.deltaY;
+//    BOOL isShift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+//    bool onShape = false;
+//    
+//    Renderer *renderer = (Renderer *)self.delegate;
+//    NSPoint mouseLocation = [self convertPoint:[event locationInWindow] fromView:nil];
+//    simd_float2 currentMousePos = simd_make_float2((mouseLocation.x / self.frame.size.width), (mouseLocation.y / self.frame.size.height));
+//    currentMousePos = 2 * currentMousePos - 1.0f;
+//    
+//    simd_float4 rayInViewSpace = simd_make_float4(currentMousePos, 0, 1);
+//    simd_float4 intPoint;
+//    for (int i = 0; i < renderer->_objectQueue.size(); i++) {
+//        if (renderer->_objectQueue[i].dragable) {
+//            if (renderer->_objectQueue[i].intersectRay(simd_make_float4(0, 0, 1, 1), rayInViewSpace, renderer->cam.viewMatrix, intPoint, true)) {
+//                onShape = true;
+//                simd_float4 intPointInWorldSpace = simd_mul(renderer->cam.inverseProjectionMatrix, intPoint);
+//                if (!updatedOldRay) {
+//                    intPointInWorldSpaceOld = intPointInWorldSpace;
+//                    updatedOldRay = true;
+//                }
+//                renderer->_objectQueue[i].position += (intPointInWorldSpace - intPointInWorldSpaceOld).xyz;
+//                intPointInWorldSpaceOld = intPointInWorldSpace;
+//                // so that if two faces of same obj behind each other they dont get double draged
+//                break;
+//            }
+//        }
+//         
+//    }
+//
+//    if (!onShape) {
+//        renderer->cam.handleMouseEvents(deltaX, -deltaY, NO, isShift, TransformationMode::Orbit);
+//    }
+//}
+
+- (void)rightMouseDragged:(NSEvent *)event {
+    float deltaX = event.deltaX;
+    float deltaY = event.deltaY;
+    Renderer *renderer = (Renderer *)self.delegate;
+    renderer->cam.handleMouseEvents(deltaX, deltaY, NO, NO, TransformationMode::Translate);
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    float deltaY = event.scrollingDeltaY;
+    float deltaX = event.scrollingDeltaX;
+    Renderer *renderer = (Renderer *)self.delegate;
+    renderer->cam.handleMouseEvents(deltaX, deltaY, NO, NO, TransformationMode::Translate);
+}
+
+- (void) updateCamera {
+    if (!isActiveView) {
+        return;
+    }
+    float deltaY = 0;
+    float deltaX = 0;
+    float deltaZ = 0;
+    float amount = 20;
+    
+    if ([self.pressedKeys containsObject:@123]) { // Left
+        deltaX = -amount;
+    }
+    if ([self.pressedKeys containsObject:@124]) { // Right
+        deltaX = amount;
+    }
+    if ([self.pressedKeys containsObject:@125]) { // Down
+        deltaY = -amount;
+    }
+    if ([self.pressedKeys containsObject:@126]) { // Up
+        deltaY = amount;
+    }
+    if ([self.pressedKeys containsObject:@13]) { // Up
+        deltaZ = amount;
+    }
+    if ([self.pressedKeys containsObject:@1]) { // Up
+        deltaZ = -amount;
+    }
+
+    if (deltaX != 0 || deltaY != 0 || deltaZ != 0) {
+        Renderer *renderer = (Renderer *)self.delegate;
+        if (shiftPressed) {
+            renderer->cam.updateRawCamPosition(simd_make_float3(deltaX * 0.005, deltaY * 0.005, deltaZ * 0.005));
+        } else {
+            renderer->cam.handleMouseEvents(deltaX , deltaY , NO, NO, TransformationMode::Translate);
+        }
+        
+        
+    }
+    if (shiftPressed) {
+//        std::cout << shiftPressed << "\n";
+    }
+        
+//    switch (event.keyCode) {
+//        case 123:
+//            deltaX = amount;
+//            break;
+//        case 124:
+//            deltaX = -amount;
+//            break;
+//        case 125:
+//            deltaY = +amount;
+//            break;
+//        case 126:
+//            deltaY = -amount;
+//            break;
+//        case 13:
+//            deltaZ = -0.1;
+//            break;
+//        case 1:
+//            deltaZ = 0.1;
+//            break;
+//        
+//    }
+
+}
+
+- (void)keyDown:(NSEvent *)event {
+    // There is no official code for shift
+    [self.pressedKeys addObject:@(event.keyCode)];
+    if (event.modifierFlags & NSEventModifierFlagShift) {
+        shiftPressed = true;
+    }
+}
+
+- (void)keyUp:(NSEvent *)event {
+    [self.pressedKeys removeObject:@(event.keyCode)];
+    if (event.modifierFlags & NSEventModifierFlagShift) {
+        shiftPressed = false;
+    }
+    
+}
+
+//- (void)magnifyWithEvent:(NSEvent *)event {
+//    float mag = event.magnification;
+//    Renderer *renderer = (Renderer *)self.delegate;
+//    std::cout << mag << "\n";
+//    renderer->cam.handleMouseEvents(1+mag*0.1, 1+mag*0.1, NO, NO, TransformationMode::Zoom);
+////    [renderer.cam handleMagnificationWithFactor:mag];
+//}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self.window makeFirstResponder:self];
+
+    NSMagnificationGestureRecognizer *mag = [[NSMagnificationGestureRecognizer alloc]
+        initWithTarget:self action:@selector(handleMagnify:)];
+    [self addGestureRecognizer:mag];
+}
+
+- (void)handleMagnify:(NSMagnificationGestureRecognizer *)gesture {
+    float magnification = gesture.magnification;  // e.g., +0.05 for slight zoom-in
+
+    Renderer *renderer = (Renderer *)self.delegate;
+    if (renderer) {
+        renderer->cam.handleMouseEvents(1+magnification, 1+magnification, NO, NO, TransformationMode::Zoom);
+    }
+    if (gesture.state == NSGestureRecognizerStateEnded) {
+        renderer->cam.updateOLD();
+        gesture.magnification = 0.0;
+    }
+    // Reset or accumulate magnification based on your camera logic
+//    gesture.magnification = 0.0;
+}
+
+
+@end
+
+class TextureBuilder {
+public:
+    
+    static id<MTLTexture> buildGridTexture() {
+        int width = 1000;
+        int height = 1000;
+        int nX = 10;
+        int nY = 10;
+        auto pixel = MatrixH<1, uint8_t>({0, 0, 0, 225});
+        auto Mat = MatrixH<3, uint8_t>::repeating({1000, 1000}, pixel);
+        int lineWidth = 10;
+        int strideX = (width - lineWidth) / nX;
+        int strideY = (height - lineWidth) / nY;
+        
+        
+        int thinLineWidth = 2;
+        int thin_nx =5;
+        int thin_ny = 5;
+        int thinStrideX = (strideX - lineWidth + thinLineWidth) / thin_nx;
+        int thinStrideY = (strideY - lineWidth + thinLineWidth) / thin_ny;
+        
+        // Thick Lines
+        for (int i= 0; i < 1; i++) {
+            for (int j=0; j < lineWidth; j++) {
+                for (int k = 0; k < width; k++) {
+                    *Mat(i*strideY + j,k, 0) = 255;
+                    *Mat(i*strideY + j,k, 1) = 255;
+                    *Mat(i*strideY + j,k, 2) = 255;
+                    *Mat(i*strideY + j,k, 3) = 255;
+                }
+                
+            }
+        }
+        for (int i= 0; i < nX+1; i++) {
+            for (int j=0; j < lineWidth; j++) {
+                for (int k = 0; k < strideY; k++) {
+                    *Mat(k, i*strideX + j, 0) = 255;
+                    *Mat(k, i*strideX + j, 1) = 255;
+                    *Mat(k, i*strideX + j, 2) = 255;
+                    *Mat(k, i*strideX + j, 3) = 255;
+                }
+                
+            }
+        }
+        
+        // Thin Lines
+        for (int i= 0; i < 1; i++) {
+            for (int j=0; j < thinLineWidth; j++) {
+                for (int k = 0; k < width; k++) {
+                    *Mat(lineWidth + (thinStrideY - thinLineWidth) + i*thinStrideY + j,k, 0) = 255;
+                    *Mat(lineWidth + (thinStrideY - thinLineWidth) + i*thinStrideY + j,k, 1) = 255;
+                    *Mat(lineWidth + (thinStrideY - thinLineWidth) + i*thinStrideY + j,k, 2) = 255;
+                    *Mat(lineWidth + (thinStrideY - thinLineWidth) + i*thinStrideY + j,k, 3) = 255;
+                }
+                
+            }
+        }
+        
+        for (int i= 0; i < nX; i++) {
+            for (int l= 0; l < thin_nx-1; l++) {
+                for (int j=0; j < thinLineWidth; j++) {
+                    for (int k = 0; k < thinStrideY ; k++) {
+                        *Mat(lineWidth + k, i*strideX + lineWidth + (thinStrideY - thinLineWidth) + l*thinStrideX + j, 0) = 255;
+                        *Mat(lineWidth + k, i*strideX + lineWidth + (thinStrideY - thinLineWidth) + l*thinStrideX + j, 1) = 255;
+                        *Mat(lineWidth + k, i*strideX + lineWidth + (thinStrideY - thinLineWidth) + l*thinStrideX + j, 2) = 255;
+                        *Mat(lineWidth + k, i*strideX + lineWidth + (thinStrideY - thinLineWidth) + l*thinStrideX + j, 3) = 255;
+                    }
+                    
+                }
+            }
+        }
+        
+
+//        PatternFill(Mat.buffer + width * 4 * lineWidth + width * 4 * thinStrideY, Mat.buffer + width * 4 * lineWidth, width * 4 * thinStrideY, thin_ny-1);
+//        
+        PatternFill(Mat.buffer + width * 4 * strideY, Mat.buffer, width * 4 * strideY, nY-1);
+//        PatternFill(Mat.buffer + width * 4 * strideY * nY, Mat.buffer, width * 4, lineWidth);
+        
+        return Mat.ToMTLTexture();
+    }
+};
+
+@interface Intelligence : NSObject
+{
+@public
+    Renderer* pRender;
+    Renderer* pRender2;
+    CapReader* cap;
+    
+}
+@property (nonatomic) float Red;
+@property (nonatomic) float Blue;
+@property (nonatomic) float Green;
+
+@property (nonatomic, strong) MTKView *view1;
+@property (nonatomic, strong) MTKView *view2;
+@property (strong, nonatomic) AVPlayer *player;
+-(void) Logic;
+-(void) concatLogic;
+-(void) PointCloudLogic;
+-(void) MotionDetection;
+- (id)init:(CGRect)frameView1;
+- (void) updateCam:(CGSize) drag :(TransformationMode)Mode :(int)viewNumber;
+- (void) updateCamOLD:(int)viewNumber;
+-(void) MemoryTestLogic;
+-(void) VideoPlayer;
+-(void) _3dEditor;
+-(void) MicTesting123;
+- (void) updateCamProjection:(bool) OrthoPara;
+-(void) TeselatorTester;
+-(void) TextTesselator;
+@end
+
+@implementation Intelligence
+
+
+- (id)init:(CGRect)frameView1 {
+    self = [super init];
+    
+    id<MTLDevice> metalDevice = MTLCreateSystemDefaultDevice();
+    std::cout << "Initaialised Metal Device \n";
+    _view1 = [[MyMetalView alloc] initWithFrame:frameView1 device:metalDevice];
+    [_view1 setColorPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [_view1 setClearColor:MTLClearColorMake(1.0, 0.0, 0.0, 1.0)];
+    [_view1 setClearDepth:1.0];
+    [_view1 setPreferredFramesPerSecond:120];
+    [_view1 setFramebufferOnly: false];
+    [_view1 setDepthStencilPixelFormat:MTLPixelFormatDepth16Unorm];
+    [_view1 setSampleCount:4];
+    
+    _view2 = [[MyMetalView alloc] initWithFrame:frameView1 device:metalDevice];
+    [_view2 setColorPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+    [_view2 setClearColor:MTLClearColorMake(1.0, 0.0, 0.0, 1.0)];
+    [_view2 setClearDepth:1.0];
+    [_view2 setPreferredFramesPerSecond:30];
+    [_view2 setFramebufferOnly: false];
+    [_view2 setDepthStencilPixelFormat:MTLPixelFormatDepth16Unorm];
+    [_view2 setSampleCount:4];
+    
+    pRender = [[Renderer alloc] initWithDevice:metalDevice :frameView1.size.width :frameView1.size.height :4];
+    pRender2 = [[Renderer alloc] initWithDevice:metalDevice :frameView1.size.width :frameView1.size.height :4];
+    
+    NSLog(@"hello");
+    [_view1 setDelegate:pRender];
+    [_view2 setDelegate:pRender2];
+    
+    _Red = 1;
+    _Blue = 1;
+    _Green = 1;
+    
+    return self;
+}
+
+-(void) concatLogic {
+        __block MatrixH<3, uint8_t> img = MatrixH<3, uint8_t>::fromImage(false);
+        __block MatrixH<3, uint8_t> img2 = MatrixH<3, uint8_t>::constant({img.shape[0], img.shape[1], img.shape[2]}, 0);
+
+        img2.drawText("TUSHUUU", {10, 500}, {255, 255, 255, 255}, 300);
+        
+        img2.invertImg(true);
+//        img2.drawRect(simd_make_int4(10, 10, 500, 500), {255, 255, 255, 255});
+        
+        __block MatrixH<3, uint8_t> concImg = MatrixH<3, uint8_t>::blend(img2, img);
+
+        concImg.chromaKeyImg({-1, -1, -1});
+        
+        concImg = MatrixH<3, uint8_t>::blend(concImg, img);
+        [self->pRender updateBaseImage:concImg];
+
+}
+
+-(void) PointCloudLogic {
+//    __block MatrixH<3, uint8_t> img = MatrixH<3, uint8_t>::fromImage();
+//    __block MatrixH<3, uint8_t> img2 = MatrixH<3, uint8_t>::constant({img.shape[0], img.shape[1], img.shape[2]}, 0);
+//
+//    img2.drawText("TUSHUUU", {10, 500}, {255, 255, 255, 255}, 300);
+//    
+//    img2.invertImg(true);
+////        img2.drawRect(simd_make_int4(10, 10, 500, 500), {255, 255, 255, 255});
+//    
+//    __block MatrixH<3, uint8_t> concImg = MatrixH<3, uint8_t>::blend(img2, img);
+//
+//    concImg.chromaKeyImg({-1, -1, -1});
+//    
+//    concImg = MatrixH<3, uint8_t>::blend(concImg, img);
+//    [self->pRender updateBaseImage:concImg];
+     
+//    auto tt2 = Cube(0.05);
+//    
+//        pRender->_objectQueue.push_back(tt2);
+    
+    __block PointCloud ptCloud = PointCloud::fromImage({-1.5, -1.5, 0.1}, {1.5, 1.5, 0.9});
+//    pRender->_pointCloudQueue.push_back(ptCloud);
+    auto meshufferallocator = [[MTKMeshBufferAllocator alloc] initWithDevice:pRender->metalDevice];
+    __block auto mesh = ObjMesh(pRender->metalDevice, meshufferallocator, [[NSBundle mainBundle] pathForResource:@"11_7_2024"
+                                                                                                          ofType:@"g"]);
+    pRender->_meshpointCloudObjectQueue.push_back(mesh);
+
+}
+
+-(void) MotionDetection {
+    cap = [[CapReader alloc] initWithCam:0];
+//
+    
+    __block MatrixH<2, float> constantArray1 = MatrixH<2, float>::Range(0, {3, 4});
+    __block MatrixH<1, float> constantArray2 = {1, 2, 3};
+    constantArray1.print();
+    constantArray2.print();
+//    constantArray1 = constantArray1.MulMat(constantArray2);
+    constantArray1.print();
+    
+    __block MatrixH<3, uint8_t> camOut;
+    __block MatrixH<3, uint8_t> cached;
+    __block MatrixH<3, uint8_t> result;
+    sleep(2);
+//    __block MatrixH<3, uint8_t> rect = MatrixH<3, uint8_t>::constant({1080, 1920, 4}, 0);
+//    
+//    rect.drawRect(simd_make_int4(0, 0, 100, 100), {255, 255, 255, 255});
+    [NSTimer scheduledTimerWithTimeInterval:(1.0/30)
+                                    repeats:YES
+                                      block:^(NSTimer * _Nonnull timer) {
+        
+        [self->cap read:camOut];
+        
+        if (!cached.buffer) {
+            cached = camOut;
+            cached.invertImg(false);
+        }
+        
+        result = cached.addImg(camOut, false);
+        
+        result.invertImg(false);
+        [self->pRender updateBaseImage:result];
+//        cached.copyFrom(camOut);
+        
+        
+    }];
+    
+    
+}
+
+-(void) MemoryTestLogic {
+    __block auto A = MatrixH<1, float>({1.0f, 2.0f});
+    __block auto B = MatrixH<3, float>::repeating({3, 4}, A);
+    __block MatrixH<3, float> cached;
+    cap = [[CapReader alloc] initWithCam:0];
+    __block MatrixH<3, uint8_t> img;
+    __block MatrixH<3, uint8_t> C;
+    sleep(2);
+    [NSTimer scheduledTimerWithTimeInterval:(1.0/30)
+                                    repeats:YES
+                                      block:^(NSTimer * _Nonnull timer) {
+//        {
+//            Timer time;
+            [self->cap read:img];
+            
+            auto Floatimg = (MatrixH<3, float>)img;
+            
+            
+            [self->pRender updateBaseImage:img];
+            
+            auto C_b =  Floatimg * (MatrixH<1, float>({self->_Blue, 0, 0, 1}));
+            auto C_g =  Floatimg * (MatrixH<1, float>({0, self->_Green, 0, 1}));
+            auto C_r =  Floatimg * (MatrixH<1, float>({0, 0, self->_Red, 1}));
+            
+            if (!cached.buffer) {
+                cached = (C_b + C_g + C_r);
+            } else {
+                cached = 0;
+                cached.Add(cached, C_b);
+                cached.Add(cached, C_g);
+                cached.Add(cached, C_r);
+            }
+            
+            if (!C.buffer) {
+                C = (MatrixH<3, uint8_t>)cached;
+            } else {
+                cached.To(C, 1);
+            }
+            
+            
+            
+            [self->pRender2 updateBaseImage:C];
+//        };
+
+    }];
+}
+
+-(void) VideoPlayer {
+    __block MatrixH<4, uint8_t> vid = MatrixH<4, uint8_t>::fromVideo("/Users/adityadude/Documents/SadiGaliFarewellClip2.mp4");
+    __block int i = 0;
+    NSString *filePath = [NSString stringWithUTF8String:"/Users/adityadude/Documents/SadiGaliFarewellClip2.mp4"];
+    
+    NSURL* url = [NSURL fileURLWithPath:filePath];
+    AVAsset* asset = [AVAsset assetWithURL:url];
+
+    // Create an AVPlayerItem
+    AVPlayerItem *playerItem = [AVPlayerItem playerItemWithAsset:asset];
+
+    // Initialize AVPlayer with the player item
+     _player = [AVPlayer playerWithPlayerItem:playerItem];
+
+    // Start playback
+    [_player play];
+    // Objective-C++ code within videoPlayer
+//    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSTimer scheduledTimerWithTimeInterval:(1.0/120)
+                                        repeats:YES
+                                          block:^(NSTimer * _Nonnull timer) {
+            auto frame = vid[i];
+            
+            [self->pRender updateBaseImage:frame];
+            auto Floatimg = (MatrixH<3, float>)frame;
+            auto C_b =  Floatimg * (MatrixH<1, float>({self->_Blue, 0, 0, 1}));
+            auto C_g =  Floatimg * (MatrixH<1, float>({0, self->_Green, 0, 1}));
+            auto C_r =  Floatimg * (MatrixH<1, float>({0, 0, self->_Red, 1}));
+            
+            auto C = (MatrixH<3, uint8_t>)((C_b + C_g + C_r));
+            [self->pRender2 updateBaseImage:C];
+//            
+            if (i < vid.shape[0]) {
+                i++;
+            }
+        }];
+//    });
+
+
+
+}
+
+-(void) _3dEditor {
+    auto tt = Quad(0.1);
+    tt.texture = TextureBuilder::buildGridTexture();
+    tt.position.z= 0.1;
+    
+    tt.textured = true;
+    pRender->_ComposedObjectQueue.push_back(tt);
+    
+    auto cameraObj = Cube(0.1);
+    cameraObj.position = pRender->cam.position;
+    
+    auto TargetObj = Circle(0.1, 10, simd_make_float3(1, 1, 1));
+    TargetObj.position = pRender->cam.target;
+//    pRender2->cam.OrthoPara = 0;
+    pRender2->cam.updated = false;
+    
+    Pipe pipe = Pipe((TargetObj.position - cameraObj.position) / 10, 0.01, 10, simd_make_float3(1, 0, 0));
+    ArrayShape DottedLine = buildDottedLine(TargetObj.position - cameraObj.position, 10, pipe);
+    
+    pRender2->_objectQueue.push_back(TargetObj);
+    pRender2->_objectQueue.push_back(cameraObj);
+//    pRender2->_objectQueue.push_back(pipe);
+    pRender2->_objectQueueInstanced.push_back(DottedLine);
+    
+}
+
+
+-(void) _3dVideoPlayer {
+    auto tt = Quad(0.1);
+    __block MatrixH<4, uint8_t> vid = MatrixH<4, uint8_t>::fromVideo("/Users/adityadude/Documents/SadiGaliFarewellClip2.mp4");
+    __block MatrixH<3, uint8_t> frame = vid[10];
+    tt.texture = frame.ToMTLTexture();
+    tt.textured = true;
+    pRender->_ComposedObjectQueue.push_back(tt);
+    __block int i = 0;
+    [NSTimer scheduledTimerWithTimeInterval:(1.0/120)
+                                    repeats:YES
+                                      block:^(NSTimer * _Nonnull timer) {
+        frame = vid[i];
+        
+        frame.CopyToTexture(self->pRender->_ComposedObjectQueue[0].texture);
+//
+        if (i < vid.shape[0]-1) {
+            i++;
+        }
+    }];
+}
+
+- (void) TextTesselator {
+    Shape<uint16> HelloWorldText = Text3D();
+//    for (int i = 0; i < pts.total_size; i++) {
+//        auto c = Circle(0.05, 10, simd_make_float3(1, 1, 1));
+//        c.position.xy += pts[i];
+//        pRender->_objectQueue.push_back(c);
+//    }
+    pRender->_objectQueue.push_back(HelloWorldText);
+}
+
+-(void) TeselatorTester {
+    MatrixH<1, simd_float2> pts = {
+        simd_make_float2(0.0f, 0.0f),
+        simd_make_float2(1.0f, 0.0f),
+        simd_make_float2(1.0f, 1.0f),
+        simd_make_float2(0.0f, 1.0f),
+        simd_make_float2(-0.5f, 0.5f)
+    };
+    MatrixH<2, float> pts2 = {
+        {0.0f, 0.0f},
+        {1.0f, 0.0f},
+        {1.0f, 1.0f},
+        {0.0f, 1.0f},
+        {-0.5f, 0.5f}
+    };
+    Shape<uint16> HelloWorldText = Text3D();
+    Shape<uint16> polygon = ConvexPolygon(pts);
+    Shape<uint16> polygonConcave = ConcavePolygon(pts);
+    polygon.dragable = true;
+    pRender->_objectQueue.push_back(polygon);
+    
+//    auto Mat = pts2;
+//
+    __strong auto strongSelf = self;
+    for (int i = 0; i < pts.total_size; i++) {
+        auto c = Circle(0.05, 10, simd_make_float3(1, 1, 1));
+        c.position.xy += pts[i];
+        c.dragable = true;
+        c.transformChangeCallbacks.push_back([i, pts, strongSelf](simd_float3 newPos) {
+            auto Mat = pts;
+            memcpy(Mat(i), &newPos, sizeof(simd_float2));
+            ConcavePolygon::updateShape(Mat, strongSelf->pRender->_objectQueue[0]);
+        });
+        pRender->_objectQueue.push_back(c);
+    }
+
+
+    
+    
+    MatrixH<1, float> p = {1, 1, 4, 3, 4};
+    MatrixH<1, simd_float2>d;
+    
+    pts.Derivative(d, 0, 1);
+    d.print();
+    std::cout << "\n";
+//    [NSTimer scheduledTimerWithTimeInterval:(1.0/60)
+//                                    repeats:YES
+//                                      block:^(NSTimer * _Nonnull timer) {
+//    }];
+}
+
+-(void) MicTesting123 {
+    __block MatrixH<1, int16_t> sample = MatrixH<1, int16_t>::constant({200}, 0);
+    __block auto tt2 = Cube(0.5);
+//    __block auto tt3 = Text3D(@"Tissue Paper", @"Helvetica", 10, 10, simd_make_float4(1.0, 1.0, 1.0, 1.0));
+    __block auto Mic = [[MicReader alloc] initWithMic:0];
+//    pRender->_objectQueue.push_back(tt3);
+    [NSTimer scheduledTimerWithTimeInterval:(1.0/60)
+                                    repeats:YES
+                                      block:^(NSTimer * _Nonnull timer) {
+        [Mic read:sample];
+        if (sample.buffer && sample.total_size > 0) {
+            // Your audio processing code
+            [self processAudioSample:sample];
+        }
+        
+        auto img = (MatrixH<3, uint8_t>)sample;
+        
+//        std::cout << (img.total_size) << "\n";
+        img.shape[2] = 4;
+        img.shape[1] = 16;
+        img.shape[0] = 8;
+//        img.print();
+//        img.printShape();
+//        [self->pRender updateBaseImage:img];
+    }];
+}
+-(void) Logic {
+    __block MatrixH<3, uint8_t> img = MatrixH<3, uint8_t>::fromImage(false);
+    __block MatrixH<3, uint8_t> imgSa = MatrixH<3, uint8_t>::fromImage(false);
+
+    
+    
+    __block MatrixH<3, uint8_t> concImg;
+    __block MatrixH<3, int> detectections;
+    __block MatrixH<2, float> mat = {{-1, -1, -1}, {0, 0, 0}, {1, 1, 1}};
+    mat.print();
+    
+    
+    cap = [[CapReader alloc] initWithCam:0];
+    __block MatrixH<3, uint8_t> img2 = MatrixH<3, uint8_t>::constant({1080, 1920, 4}, 0);
+    
+    img2.drawText("AAADDII", {10, 10}, {255, 255, 255, 255}, 100);
+    img2.invertImg(true);
+    auto tt = Triangle(1, {1, 0, 0, 1});
+    pRender->_objectQueue.push_back(tt);
+    
+    auto tt2 = Cube(0.05);
+    
+//    pRender->_objectQueue.push_back(tt2);
+    
+
+    
+    tt2.position.x -= 0.8;
+    
+    auto Modifier = ArrayModifier();
+//        Modifier.dPosition.y += 0.5;
+//        Modifier.dRotation.z += 360.0 / 5;
+        
+//        auto tt2Arr = Modifier.MakeModifierArrayRadial(tt2, 5);
+        
+    Modifier.dPosition.x += 0.2;
+    auto tt2Arr =  Modifier.MakeModifierArray(tt2, 4);
+        
+        
+    auto Modifier2 = ArrayModifier();
+    Modifier2.dRotation.z = 360.0 / 10;
+    tt2Arr = Modifier2.MakeModifierSuperArrayRadial(tt2Arr, 10);
+    pRender->_objectQueueInstanced.push_back(tt2Arr);
+        
+//        [NSThread sleepForTimeInterval:1.0];
+//        [cap read:img];
+    [pRender2 updateBaseImage:img];
+        
+    __block auto HandAI = HandDetector();
+    sleep(2);
+    
+    [NSTimer scheduledTimerWithTimeInterval:(1.0/30)
+                                        repeats:YES
+                                          block:^(NSTimer * _Nonnull timer) {
+            
+            // Use the dereferenced heap object.
+        self->pRender->_objectQueueInstanced[0].shape.rotation += 0.1;
+
+        [self->cap read:img];
+        
+        
+        HandAI.detectHands(img, detectections, false);
+        if (detectections.shape[0] > 0) {
+            self->pRender->_objectQueueInstanced[0].shape.rotation = HandAI.relativeDistance(detectections, 0) * 0.5;
+        }
+        HandAI.drawHands(img, detectections, false);
+        
+        img.invertImg(false);
+        concImg = MatrixH<3, uint8_t>::blend(img2, img);
+        
+        concImg.chromaKeyImg({-1, -1, -1});
+        img.invertImg(false);
+        
+        concImg = MatrixH<3, uint8_t>::blend(concImg, img);
+        
+        [self->pRender2 updateBaseImage:concImg];
+    }];
+}
+    
+- (void) updateCam:(CGSize) drag :(TransformationMode)Mode :(int)viewNumber {
+//    if (viewNumber == 1) {
+//        if (Mode != TransformationMode::Zoom) {
+//            pRender->cam.updatePosition(simd_make_float2(drag.width / _view1.frame.size.width, drag.height / _view1.frame.size.height), Mode);
+//    //        std::cout << _view1.frame.size.width << ", " << _view1.frame.size.height << "\n";
+//        }
+//        else {
+//            pRender->cam.updatePosition(simd_make_float2(drag.width , drag.height), Mode);
+//        }
+//
+//        pRender2->_objectQueue[0].position = pRender->cam.position;
+//        pRender2->_objectQueue[1].position = pRender->cam.target;
+//        Pipe::updateBuffers((pRender->cam.position - pRender->cam.target) / 10, 0.01, 10, simd_make_float3(1, 0, 0), pRender2->_objectQueueInstanced[0].shape);
+//        updateDottedLine((pRender->cam.position - pRender->cam.target), 10, pRender2->_objectQueueInstanced[0].transform);
+//    } else if (viewNumber == 2){
+//        if (Mode != TransformationMode::Zoom) {
+//            pRender2->cam.updatePosition(simd_make_float2(drag.width / _view2.frame.size.width, drag.height / _view2.frame.size.height), Mode);
+//    //        std::cout << _view1.frame.size.width << ", " << _view1.frame.size.height << "\n";
+//        }
+//        else {
+//            pRender2->cam.updatePosition(simd_make_float2(drag.width , drag.height), Mode);
+//        }
+//    } else {
+//        std::cout << "Incorrect View No." << "\n";
+//    }
+
+
+}
+
+- (void) updateCamProjection:(bool) OrthoPara {
+//    pRender->cam.OrthoPara = OrthoPara;
+    pRender->cam.updated = false;
+
+}
+
+-(void) updateCamOLD:(int)viewNumber {
+    pRender->cam.updateOLD();
+    if (viewNumber == 1) {
+        pRender->cam.updateOLD();
+    } else if (viewNumber == 2) {
+        pRender2->cam.updateOLD();
+    } else {
+        std::cout << "Incorrect View No." << "\n";
+    }
+}
+
+- (void)processAudioSample:(MatrixH<1, int16_t>&)sample {
+    // Example: Calculate RMS value to verify we're getting real data
+    if (sample.buffer && sample.total_size > 0) {
+        long long sum = 0;
+        for (int i = 0; i < sample.total_size; i++) {
+            sum += (long long)sample.buffer[i] * sample.buffer[i];
+        }
+        double rms = sqrt((double)sum / sample.total_size);
+        
+        // Print RMS value every 30 frames to monitor audio levels
+        static int frameCount = 0;
+        if (++frameCount % 30 == 0) {
+            NSLog(@"Audio RMS: %.2f", rms);
+        }
+    }
+}
+
+@end
+//class Intelligence
+//};
+
+
+
+
+
+
+
