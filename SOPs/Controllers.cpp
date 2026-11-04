@@ -51,7 +51,12 @@ public:
         node->mesh.indices = indices;
     }
 
+    // points: [N, 3] Float. The Viewer draws shape()[0] points and reads each as xyz, so any other
+    // shape (e.g. a flattened [3N]) draws past the end of the buffer.
     void update(matrix points, matrix colors) {
+        if (points.dims != 2 || points.shape()[1] != 3) {
+            throw std::runtime_error("PointCloudController::update: expected points [N, 3]");
+        }
         size_t point_count = points.shape()[0];
         
         matrix indices(1, dtype::UInt32);
