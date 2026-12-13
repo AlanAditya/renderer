@@ -96,6 +96,48 @@ inline matrix get_colormap_inferno(matrix t) {
     return apply_colormap(t, colors);
 }
 
+// MATLAB's jet: dark blue -> blue -> cyan -> green -> yellow -> red -> dark red. It's piecewise
+// linear with knots every 1/8, so these 9 stops are exact.
+inline matrix get_colormap_jet(matrix t) {
+    static matrix colors = []() {
+        matrix c = {
+            {0.0f, 0.0f, 0.5f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.5f, 1.0f},
+            {0.0f, 1.0f, 1.0f}, {0.5f, 1.0f, 0.5f}, {1.0f, 1.0f, 0.0f},
+            {1.0f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}
+        };
+        c.buildMetalBuffer();
+        c.begin_refcount();
+        return c;
+    }();
+
+    return apply_colormap(t, colors);
+}
+
+// Google's turbo: jet's hues with smoothly rising brightness, so it shows no false bands. 256 stops
+// from the published polynomial approximation (Anton Mikhailov, Apache 2.0).
+inline matrix get_colormap_turbo(matrix t) {
+    static matrix colors = []() {
+        static constexpr double k[3][6] = {
+            {0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943},
+            {0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604},
+            {0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973}};
+        matrix c = matrix::withShape({256, 3}, dtype::Float);
+        c.begin_refcount();
+        float* rgb = (float*)c.buffer;
+        for (int i = 0; i < 256; i++) {
+            double x = i / 255.0;
+            for (int ch = 0; ch < 3; ch++) {
+                double v = 0;
+                for (int d = 5; d >= 0; d--) v = v * x + k[ch][d];
+                rgb[3 * i + ch] = (float)std::clamp(v, 0.0, 1.0);
+            }
+        }
+        return c;
+    }();
+
+    return apply_colormap(t, colors);
+}
+
 
 inline simd_float4x4 p_translation(float x, float y, float z) {
     simd_float4x4 m = matrix_identity_float4x4;

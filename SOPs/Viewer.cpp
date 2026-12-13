@@ -705,16 +705,18 @@ public:
             case MouseEvent::Tap: {
                 HitResult result = ray_hit_closest(event.ray_origin, event.ray_dir, all_nodes);
                 std::cout << "Tap" << std::endl;
-                std::vector<GeoNodeImpl> gizmo_nodes;
-                gizmo_nodes.push_back(transform_gizmo.x_axis);
-                gizmo_nodes.push_back(transform_gizmo.y_axis);
-                gizmo_nodes.push_back(transform_gizmo.z_axis);
-                gizmo_nodes.push_back(transform_gizmo.xy_plane);
-                gizmo_nodes.push_back(transform_gizmo.yz_plane);
-                gizmo_nodes.push_back(transform_gizmo.zx_plane);
-                HitResult gizmo_hit = ray_hit_closest(event.ray_origin, event.ray_dir, gizmo_nodes);
-                if (gizmo_hit.hit) {
-                    break;
+                if (active_node) {   // the gizmo is only drawn (and kept in place) while something is selected
+                    std::vector<GeoNodeImpl> gizmo_nodes;
+                    gizmo_nodes.push_back(transform_gizmo.x_axis);
+                    gizmo_nodes.push_back(transform_gizmo.y_axis);
+                    gizmo_nodes.push_back(transform_gizmo.z_axis);
+                    gizmo_nodes.push_back(transform_gizmo.xy_plane);
+                    gizmo_nodes.push_back(transform_gizmo.yz_plane);
+                    gizmo_nodes.push_back(transform_gizmo.zx_plane);
+                    HitResult gizmo_hit = ray_hit_closest(event.ray_origin, event.ray_dir, gizmo_nodes);
+                    if (gizmo_hit.hit) {
+                        break;
+                    }
                 }
                 if (!result.hit || !result.node->draggable) {
                     active_node = nullptr;
@@ -882,6 +884,7 @@ public:
                     if (simd_length_squared(n) < 1e-14f) continue;
                     
                     simd_float3 p = ray_plane_dir(ray_origin, ray_dir, n, p1);
+                    if (simd_dot(p - ray_origin, ray_dir) < 0) continue;   // behind the ray's origin
                     bool hit = point_inside_triangle(p, p1, p2, p3);
                     if (hit) {
                         float dist = simd_distance(ray_origin, p);

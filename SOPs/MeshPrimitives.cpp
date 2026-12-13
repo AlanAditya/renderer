@@ -5,6 +5,32 @@
 
 namespace MeshPrimitives {
 
+inline matrix triangulate_grid(matrix& points) {
+    points.eval();
+    if (points.dims != 3 && points.shape()[2] != 3)
+        throw std::invalid_argument("mesh: the point gri should be of the form [N, M, 3]");
+    
+    matrix index = matrix::withShape({points.shape()[0]-1, points.shape()[1]-1, 3 * 2}, dtype::UInt32);
+    
+    auto vid = [&](uint32_t i, uint32_t j) {
+        return i * points.shape()[1] + j;
+    };
+    
+    for (uint32_t i = 0; i < points.shape()[0]-1; i++) {
+        for (uint32_t j = 0; j < points.shape()[1]-1; j++) {
+            index.at<uint32_t>(i, j, 0) = vid(i, j);
+            index.at<uint32_t>(i, j, 1) = vid(i, j+1);
+            index.at<uint32_t>(i, j, 2) = vid(i+1, j);
+            
+            index.at<uint32_t>(i, j, 3) = vid(i+1, j);
+            index.at<uint32_t>(i, j, 4) = vid(i, j+1);
+            index.at<uint32_t>(i, j, 5) = vid(i+1, j+1);
+        }
+    }
+    
+    return index;
+}
+
     // A host [rows, cols] Float matrix, refcounted, to fill in place.
     inline matrix host_floats(size_m rows, size_m cols) {
         matrix m = matrix::withShape({rows, cols}, dtype::Float);
