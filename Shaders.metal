@@ -953,7 +953,9 @@ fragment float4 DAGNodeFragmentShader(vertexOutLighting inColor [[stage_in]],
         float3 N = length_squared(inColor.normal) > 1e-12 ? inColor.normal : face_normal;
         N = normalize(N);
         float3 V = normalize(camera_pos - inColor.WorldPos);
-        if (dot(N, V) < 0.0) N = -N;   // two-sided: light whichever side faces the camera
+        // Two-sided: light whichever side faces the camera. The facet decides, not N: at the silhouette of a
+        // low-poly mesh the smoothed N already points away on facets that still face us.
+        if (dot(N, face_normal) * dot(face_normal, V) < 0.0) N = -N;
 
         // Standard: split the colour into a diffuse part and a specular reflectance at normal incidence (F0).
         // Dielectrics reflect ~4% white; metals reflect their colour and have no diffuse.
