@@ -339,8 +339,8 @@ inline matrix triangulate_grid(matrix& points) {
         
         for (int i = 0; i < radialSubdivisions; i++) {
             topCapView.at<uint32_t>(i, 0) = 0;
-            topCapView.at<uint32_t>(i, 1) = 1 + i;
-            topCapView.at<uint32_t>(i, 2) = 1 + (i + 1) % radialSubdivisions;
+            topCapView.at<uint32_t>(i, 1) = 1 + (i + 1) % radialSubdivisions;
+            topCapView.at<uint32_t>(i, 2) = 1 + i;
         }
         
         matrix middleQuadsView(3, dtype::UInt32);
@@ -359,8 +359,8 @@ inline matrix triangulate_grid(matrix& points) {
                 int nextRow = 1 + (j + 1) * radialSubdivisions;
                 
                 middleQuadsView.at<uint32_t>(j, i, 0) = currRow + i;
-                middleQuadsView.at<uint32_t>(j, i, 1) = nextRow + i;
-                middleQuadsView.at<uint32_t>(j, i, 2) = nextRow + nextI;
+                middleQuadsView.at<uint32_t>(j, i, 1) = nextRow + nextI;
+                middleQuadsView.at<uint32_t>(j, i, 2) = nextRow + i;
                 
                 middleQuadsView.at<uint32_t>(j, i, 3) = currRow + i;
                 middleQuadsView.at<uint32_t>(j, i, 4) = currRow + nextI;
@@ -455,8 +455,8 @@ inline matrix triangulate_grid(matrix& points) {
 
             // Top cap triangle
             idx_buf[idxOffset++] = topCentre;
-            idx_buf[idxOffset++] = 1 + n + i;
             idx_buf[idxOffset++] = 1 + n + next_i;
+            idx_buf[idxOffset++] = 1 + n + i;
         }
 
         return m;
