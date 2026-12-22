@@ -276,7 +276,7 @@ vertex DAGPointCloudVertexOut vertex_dag_pointcloud(
     uint c_idx = instanceId * color_strides.x + vertexID * color_strides.y;
     vertOut.color = colors[c_idx];
     
-    // Read point size from buffer(7) (mapped to line_width in CPU)
+    // material.point_size
     vertOut.point_size = point_size > 0.0 ? point_size : 5.0; // Fallback to 5.0 if 0
     
     return vertOut;

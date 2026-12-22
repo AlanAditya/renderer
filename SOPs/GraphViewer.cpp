@@ -102,12 +102,8 @@ public:
         graph_node->add_child(node);
     }
 
-    // Override the draw method so we can steal the camera's zoom factor right before rendering!
-    virtual void draw(id<MTLRenderCommandEncoder> cmdEncoder, 
-                      id<MTLDevice> metalDevice, 
-                      id<MTLRenderPipelineState> __strong (&predefinedStates)[9], 
-                      Camera3D* cam, 
-                      int& active_state) override {
+    // Runs right before every draw, so we can steal the camera's zoom factor before rendering!
+    virtual void before_draw(Camera3D* cam) override {
         
         // 1. Calculate camera distance (zoom factor)
         float zoom_dist = simd_length(cam->target - cam->position);
@@ -130,9 +126,6 @@ public:
         simd_float3 graph_offset = graph_mat.columns[3].xyz;
         
         grid.update_grid(cam->position, zoom_dist, graph_scale, graph_offset);
-        
-        // Call the standard viewer draw loop
-        Viewer::draw(cmdEncoder, metalDevice, predefinedStates, cam, active_state);
     }
 
     virtual bool handle_event(const ViewerEvent& renderer_event) override {

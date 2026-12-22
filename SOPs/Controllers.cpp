@@ -17,7 +17,7 @@
 class PointCloudController {
 public:
     GeoNodeImpl node;
-    float point_size = 5.0f; // Typical size for points, mapped to line_width or similar depending on shader
+    float point_size = 5.0f; // update() copies it to node->material.point_size
 
     PointCloudController(std::string name) 
     {
@@ -76,7 +76,7 @@ public:
             node_to_update->mesh.indices = indices;
             node_to_update->material.pipeline_state = 5; // Ensure pipeline state
             node_to_update->material.colors = colors;
-            node_to_update->material.line_width = current_point_size; // Some shaders use this for point size
+            node_to_update->material.point_size = current_point_size;
         });
     }
 

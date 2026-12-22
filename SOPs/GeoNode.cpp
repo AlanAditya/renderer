@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include "./../matrix/matrix.h" // Assuming matrix handles are here
+#include "./../renderer/types.h"   // render::Blend, render::Cull
 
 struct DepthBias {
     bool custom = false;
@@ -85,6 +86,10 @@ struct Material {
     
     DepthBias depth_bias;
     uint32_t pipeline_state = 3;
+    // Used by Viewer::draw's PipelineCache overload; the predefined-states one ignores them.
+    render::Blend blend = render::Blend::Alpha;   // Additive: glow that brightens what's behind
+    bool depth_write = true;                      // off: never hides what's drawn after it (glow, overlays)
+    render::Cull cull = render::Cull::None;
     Shading shading = Shading::Unlit;
     float specular = 0.35f;    // Lit: highlight strength
     float shininess = 48.0f;   // Lit: highlight tightness (Blinn-Phong exponent)
@@ -95,6 +100,7 @@ struct Material {
     bool tone_mapped = true;        // Lit: goes through the Viewer's tone mapping (three.js's material.toneMapped)
     bool fog = true;                // affected by the Viewer's fog (three.js's material.fog)
     float line_width = 0.05f;
+    float point_size = 5.0f;        // point clouds: diameter in pixels
     simd_float3 clip_min = {-1e5f, -1e5f, -1e5f}; // Default: infinite bounds
     simd_float3 clip_max = { 1e5f,  1e5f,  1e5f};
 

@@ -2,8 +2,9 @@
 #include <vector>
 #include <simd/simd.h>
 #include "GeoNode.cpp"
+#include "./../renderer/pipeline_cache.h"
 #include "./../matrix/primitives.cpp"
-#include "./../Mods/Utils.h"
+@import Utils;
 #include "./../matrix/matrix.h"
 #include "Controllers.cpp"
 
@@ -320,11 +321,51 @@ public:
         return controller;
     }
 
+    // Per-frame work before drawing (subclasses: framing, camera-dependent geometry). Both draws call it.
+    virtual void before_draw(Camera3D* cam) {}
+
+    // The host's fixed pipelines, slot = material.pipeline_state (MatrixH.mm). Ignores blend, depth_write and cull.
     virtual void draw(id<MTLRenderCommandEncoder> cmdEncoder, 
                       id<MTLDevice> metalDevice, 
                       id<MTLRenderPipelineState> __strong (&predefinedStates)[9], 
                       Camera3D* cam, 
                       int& active_state) {
+        before_draw(cam);
+        draw_scene(cmdEncoder, metalDevice, cam, nullptr, [&](const Material& m) { return predefinedStates[m.pipeline_state]; });
+        active_state = -1;   // the encoder's pipeline is no longer one the caller set
+    }
+
+    // Pipelines from the cache, keyed by the material's shaders and blend; also applies depth_write and cull.
+    // The host sets pipelines.depth_state(true) and no culling before calling it; both are left that way.
+    virtual void draw(id<MTLRenderCommandEncoder> cmdEncoder, id<MTLDevice> metalDevice, PipelineCache& pipelines, Camera3D* cam) {
+        before_draw(cam);
+        draw_scene(cmdEncoder, metalDevice, cam, &pipelines, [&](const Material& m) { return pipelines.get(pipeline_key(m)); });
+    }
+
+protected:
+    // The built-in shaders of each pipeline_state: 3 mesh, 4 line, 5 points, 6 edges, 7 labels, 8 round-join line.
+    static PipelineKey pipeline_key(const Material& m) {
+        static const char* const shaders[9][2] = {
+            {"", ""}, {"", ""}, {"", ""},
+            {"DAGNodeVertexShader", "DAGNodeFragmentShader"},
+            {"vertex_line3d", "fragment_line3d"},
+            {"vertex_dag_pointcloud", "fragment_dag_pointcloud"},
+            {"vertex_edge3d", "fragment_edge3d"},
+            {"vertex_label", "fragment_label"},
+            {"vertex_line3d_round", "fragment_line3d"},
+        };
+        const uint32_t k = m.pipeline_state < 9 ? m.pipeline_state : 3;
+        return {shaders[k][0], shaders[k][1], m.blend};
+    }
+
+    static MTLCullMode cull_mode(render::Cull c) {
+        return c == render::Cull::Back ? MTLCullModeBack : c == render::Cull::Front ? MTLCullModeFront : MTLCullModeNone;
+    }
+
+    // pipelines: null for the predefined-states draw, which leaves depth and cull to the host.
+    template <class PipelineFor>
+    void draw_scene(id<MTLRenderCommandEncoder> cmdEncoder, id<MTLDevice> metalDevice, Camera3D* cam,
+                    PipelineCache* pipelines, PipelineFor pipeline_for) {
         current_pass_id +=1;
 
         // This frame's lights, in the layout DAGNodeFragmentShader reads (one entry minimum: Metal wants the buffer).
@@ -397,6 +438,10 @@ public:
         invalidate_nodes(gizmo_line_nodes);
         invalidate_nodes(gizmo_edge_nodes);
 
+        id<MTLRenderPipelineState> current_pipeline = nil;
+        id<MTLDepthStencilState> current_depth = pipelines ? pipelines->depth_state(true) : nil;
+        MTLCullMode current_cull = MTLCullModeNone;
+
         auto draw_nodes = [&](const std::vector<GeoNodeImpl>& render_nodes, const simd_float4x4& vMatrix) {
             for (const auto& node : render_nodes) {
                 if (node->mesh.is_empty()) continue;
@@ -437,10 +482,17 @@ public:
                     frame_refs.push_back(*m);
                 }
 
-                uint32_t target_state = node->material.pipeline_state;
-                if (active_state != target_state) {
-                    [cmdEncoder setRenderPipelineState:predefinedStates[target_state]];
-                    active_state = target_state;
+                const uint32_t kind = node->material.pipeline_state;   // which buffers to bind and how to draw
+                id<MTLRenderPipelineState> pipeline = pipeline_for(node->material);
+                if (pipeline != current_pipeline) {
+                    [cmdEncoder setRenderPipelineState:pipeline];
+                    current_pipeline = pipeline;
+                }
+                if (pipelines) {
+                    id<MTLDepthStencilState> depth = pipelines->depth_state(node->material.depth_write);
+                    if (depth != current_depth) { [cmdEncoder setDepthStencilState:depth]; current_depth = depth; }
+                    MTLCullMode cull = cull_mode(node->material.cull);
+                    if (cull != current_cull) { [cmdEncoder setCullMode:cull]; current_cull = cull; }
                 }
 
                 if (node->mesh.vert_position.metalBuffer) {
@@ -473,7 +525,7 @@ public:
                     [cmdEncoder setVertexBytes:&local_instances length:sizeof(uint32_t) atIndex:10];
                 }
 
-                if (active_state == 3) {   // mesh: normals (vertex 6, 7) and shading (fragment 3, 4)
+                if (kind == 3) {   // mesh: normals (vertex 6, 7) and shading (fragment 3, 4)
                     // No normals: bind the positions in their place (the shader must have a buffer there) and
                     // say so; lit shading then uses flat face normals.
                     uint32_t has_normals = node->mesh.normals.metalBuffer && node->mesh.normals.total_size == node->mesh.vert_position.total_size;
@@ -506,17 +558,17 @@ public:
                     [cmdEncoder setFragmentBytes:&texture_repeat length:sizeof(uint32_t) atIndex:15];
                 }
 
-                if (active_state == 4 || active_state == 8) {   // thick lines: strip / round joins
+                if (kind == 4 || kind == 8) {   // thick lines: strip / round joins
                     [cmdEncoder setVertexBytes:&cam->position length:sizeof(simd_float3) atIndex:6];
                     [cmdEncoder setVertexBytes:&node->material.line_width length:sizeof(float) atIndex:7];
                     uint32_t total_points = node->mesh.vert_position.shape()[0];
                     [cmdEncoder setVertexBytes:&total_points length:sizeof(uint32_t) atIndex:8];
                 }
-                if (active_state == 5) {
-                    [cmdEncoder setVertexBytes:&node->material.line_width length:sizeof(float) atIndex:7];
+                if (kind == 5) {
+                    [cmdEncoder setVertexBytes:&node->material.point_size length:sizeof(float) atIndex:7];
                 }
                 
-                if (active_state == 6) {
+                if (kind == 6) {
                     if (node->topology.edges.metalBuffer) {
                         [cmdEncoder setVertexBuffer:(id<MTLBuffer>)node->topology.edges.metalBuffer offset:0 atIndex:8];
                     }
@@ -524,7 +576,7 @@ public:
                     [cmdEncoder setVertexBytes:&node->material.line_width length:sizeof(float) atIndex:7];
                 }
 
-                if (active_state == 7) {   // text labels: the glyph records, drawn once per instance of the node
+                if (kind == 7) {   // text labels: the glyph records, drawn once per instance of the node
                     if (node->mesh.glyphs.metalBuffer) {
                         [cmdEncoder setVertexBuffer:(id<MTLBuffer>)node->mesh.glyphs.metalBuffer offset:0 atIndex:11];
                     }
@@ -546,28 +598,28 @@ public:
                 
                 uint32_t indexCount = node->mesh.indices.total_size;
                 
-                if (active_state == 5) { // SOA Point Cloud
+                if (kind == 5) { // SOA Point Cloud
                     apply_bias(node->material.depth_bias);
                     uint32_t pointCount = node->mesh.vert_position.shape()[0];
                     [cmdEncoder drawPrimitives: MTLPrimitiveTypePoint 
                                    vertexStart: 0 
                                    vertexCount: pointCount 
                                  instanceCount: instanceCount];
-                } else if (active_state == 6) { // SOA Edge Topology
+                } else if (kind == 6) { // SOA Edge Topology
                     apply_bias(node->material.depth_bias);
                     uint32_t num_edges = node->topology.edges.shape()[0];
                     [cmdEncoder drawPrimitives: MTLPrimitiveTypeTriangle
                                    vertexStart: 0 
                                    vertexCount: num_edges * 6
                                  instanceCount: instanceCount];
-                } else if (active_state == 4) { // SOA Thick Line: one strip, 2 vertices per point
+                } else if (kind == 4) { // SOA Thick Line: one strip, 2 vertices per point
                     apply_bias(node->material.depth_bias);
                     uint32_t pointCount = node->mesh.vert_position.shape()[0];
                     [cmdEncoder drawPrimitives: MTLPrimitiveTypeTriangleStrip
                                    vertexStart: 0 
                                    vertexCount: pointCount * 2
                                  instanceCount: instanceCount];
-                } else if (active_state == 8) { // Thick line with round joins: a quad per segment, then a disc per point (vertex_line3d_round)
+                } else if (kind == 8) { // Thick line with round joins: a quad per segment, then a disc per point (vertex_line3d_round)
                     apply_bias(node->material.depth_bias);
                     uint32_t pointCount = node->mesh.vert_position.shape()[0];
                     [cmdEncoder drawPrimitives: MTLPrimitiveTypeTriangle
@@ -610,7 +662,13 @@ public:
         
         DepthBias default_bias = {false, 0.0f, 0.0f, 0.0f};
         apply_bias(default_bias);
+        if (pipelines) {
+            if (current_depth != pipelines->depth_state(true)) [cmdEncoder setDepthStencilState:pipelines->depth_state(true)];
+            if (current_cull != MTLCullModeNone) [cmdEncoder setCullMode:MTLCullModeNone];
+        }
     }
+
+public:
 
     void render_scene(const GeoNodeImpl& root) {
         current_pass_id++;

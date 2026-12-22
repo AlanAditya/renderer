@@ -177,11 +177,7 @@ public:
 
     // --- per frame -----------------------------------------------------------------------------
 
-    void draw(id<MTLRenderCommandEncoder> cmdEncoder,
-              id<MTLDevice> metalDevice,
-              id<MTLRenderPipelineState> __strong (&predefinedStates)[9],
-              Camera3D* cam,
-              int& active_state) override {
+    void before_draw(Camera3D* cam) override {
         if (frame_camera) {
             frame_camera = false;
             const float d = simd_length(box_size);
@@ -193,8 +189,6 @@ public:
         bool moved = false;
         for (Pane& p : panes_) moved |= place_pane(p, eye[p.n] > 0.5f ? 0 : 1);
         if (moved || labels_dirty_) rebuild_labels();
-
-        Viewer::draw(cmdEncoder, metalDevice, predefinedStates, cam, active_state);
     }
 
     // --- input ---------------------------------------------------------------------------------
